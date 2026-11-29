@@ -187,7 +187,7 @@ export default function Landing() {
       <footer className="foot">
         <div className="wrap row between wr" style={{ gap: 20 }}>
           <Wordmark size={20} />
-          <span className="small faint">ITC 4162 Digital Transformation prototype · Partners are fictional demo data · Payments are simulated</span>
+          <span className="small faint"><span style={{ color: 'var(--ink)', fontWeight: 600 }}>George Papasotiriou · Dimitris Kayalis</span> · ITC 4162 Digital Transformation prototype · Partners are fictional demo data · Payments are simulated</span>
           <span className="small faint">Photos <a className="link" href="https://unsplash.com" target="_blank" rel="noreferrer">Unsplash</a> · Map © <a className="link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></span>
         </div>
       </footer>

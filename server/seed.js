@@ -313,3 +313,30 @@ export function seedIfEmpty(db) {
   });
   return true;
 }
+
+/**
+ * Optional typed sign-in for the demo accounts. When DEMO_PASSWORD is set, every
+ * demo account (citizen, both partners, courier, operator) gets that password on
+ * boot, so presenters can sign in with email + password as well as the one-click
+ * buttons. Unset, the demo accounts keep random passwords and are one-click only.
+ */
+export const DEMO_ACCOUNTS = [
+  { role: 'citizen', email: 'demo@recyclinghub.app' },
+  { role: 'partner', email: 'partner@recyclinghub.app' },
+  { role: 'repair', email: 'repair@recyclinghub.app' },
+  { role: 'courier', email: 'courier@recyclinghub.app' },
+  { role: 'admin', email: 'operator@recyclinghub.app' },
+];
+
+export function applyDemoPassword(db, password = process.env.DEMO_PASSWORD) {
+  // The courier account is generated with the partner network; give it a stable, memorable email.
+  const courier = db.prepare("SELECT u.id, u.email FROM users u JOIN partners p ON p.id = u.partner_id WHERE p.name = 'GreenWheels Collections' ORDER BY u.id LIMIT 1").get();
+  if (courier && courier.email !== 'courier@recyclinghub.app' && !db.prepare('SELECT 1 FROM users WHERE email = ?').get('courier@recyclinghub.app')) {
+    db.prepare('UPDATE users SET email = ?, is_demo = 1 WHERE id = ?').run('courier@recyclinghub.app', courier.id);
+  }
+  if (!password) return 0;
+  if (String(password).length < 8) { console.warn('[demo] DEMO_PASSWORD must be at least 8 characters; ignored'); return 0; }
+  const hash = bcrypt.hashSync(String(password), 10);
+  const upd = db.prepare('UPDATE users SET password_hash = ? WHERE email = ? AND deleted = 0');
+  return DEMO_ACCOUNTS.reduce((n, a) => n + upd.run(hash, a.email).changes, 0);
+}

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { openDb } from './db.js';
-import { seedIfEmpty } from './seed.js';
+import { applyDemoPassword, seedIfEmpty } from './seed.js';
 import { createApp } from './app.js';
 import { recyclingPoints } from './lib/osm.js';
 
@@ -17,6 +17,8 @@ if (fs.existsSync(envFile)) {
 const dataDir = path.resolve(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || './data');
 const db = openDb(path.join(dataDir, 'recyclinghub.db'));
 if (seedIfEmpty(db)) console.log('[seed] demo ecosystem created');
+const demoPw = applyDemoPassword(db);
+if (demoPw) console.log(`[demo] DEMO_PASSWORD applied to ${demoPw} demo accounts`);
 
 const app = createApp(db);
 const port = Number(process.env.PORT) || 3000;
