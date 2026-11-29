@@ -1,0 +1,59 @@
+# --- dependencies & build output ---
+node_modules/
+dist/
+.vite/
+coverage/
+
+# --- runtime data & secrets ---
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+
+# --- Claude / AI assistant files ---
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.claude*/
+*PROMPT*.md
+*prompt*.md
+AGENTS.md
+GEMINI.md
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.copilot/
+.github/copilot-instructions.md
+.aider*
+.continue/
+*.chatgpt*
+ai-notes/
+
+# --- documents (report, brief, slides, etc.) ---
+*.pdf
+*.doc
+*.docx
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+*.odt
+*.rtf
+*.md
+
+docs/
+report/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log
+npm-debug.log*
