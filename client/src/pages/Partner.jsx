@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Bar as RBar, BarChart, CartesianGrid, ComposedChart, Area, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Check, CircleCheck, Clock, MapPin, SlidersHorizontal, Truck, X } from 'lucide-react';
+import { Check, CircleCheck, Clock, MapPin, QrCode, Scale, SlidersHorizontal, Truck, X } from 'lucide-react';
+import VerifyPass from '../components/VerifyPass.jsx';
 import { api } from '../lib/api.js';
 import { useApp, useFetch, useLive } from '../lib/store.jsx';
 import { timeAgo } from '../lib/util.js';
@@ -27,6 +28,7 @@ export default function Partner() {
   const [busy, setBusy] = useState(null);
   const [fresh, setFresh] = useState(null);
   const [settings, setSettings] = useState(false);
+  const [verify, setVerify] = useState(null); // { request, to } or {} for a counter scan
   useLive(['request'], (_t, d) => { reload(true); if (d.status === 'requested') setFresh(d.id); });
   const rows = useMemo(() => {
     const r = data?.requests || [];
@@ -39,6 +41,8 @@ export default function Partner() {
   const util = partner.capacity ? partner.load / partner.capacity : 0;
   const chart = [...forecast.history.slice(-21).map((h) => ({ day: h.day.slice(5), actual: h.n })), ...forecast.forecast.map((f) => ({ day: f.day.slice(5), forecast: f.n }))];
   const move = async (r, status) => {
+    // Collection and completion are verification steps: they go through the QR/code (and scale) dialog.
+    if (status === 'in_transit' || status === 'completed') return setVerify({ request: r, to: status });
     setBusy(`${r.id}-${status}`);
     try {
       await api.post(`/partner/requests/${r.id}/status`, { status, slot: status === 'scheduled' ? r.slot || 'Tomorrow 10:00–12:00' : undefined, note: status === 'rejected' ? 'Cannot accept this item right now' : undefined });
@@ -49,7 +53,8 @@ export default function Partner() {
 
   return (
     <Page>
-      <PageHead label={`${meta?.partnerTypes?.[partner.type]?.label || 'Partner'} · ${partner.district}`} title={partner.name} lead={partner.description}>
+      <PageHead label={`${meta?.partnerTypes?.[partner.type]?.label || 'Partner'} · ${partner.district}`} title={partner.name} lead={`Partner portal · Athens pilot. ${partner.description || ''} Scan a citizen's pass to verify a drop-off; points are only credited when you do.`}>
+        <Button variant="signal" icon={QrCode} onClick={() => setVerify({})}>Verify a pass</Button>
         <Button variant="ghost" icon={SlidersHorizontal} onClick={() => setSettings(true)}>Capacity &amp; categories</Button>
       </PageHead>
       <Stagger className="stack s4">
@@ -86,12 +91,12 @@ export default function Partner() {
                       <div className="grow" style={{ minWidth: 200 }}>
                         <div className="row" style={{ gap: 8 }}><span className="title ellipsis" style={{ fontSize: 15 }}>{r.item_title}</span><Status status={r.status} />{r.as_courier ? <span className="tag leaf">Pickup job</span> : null}</div>
                         {r.as_courier ? <div className="small" style={{ fontWeight: 600 }}>Collect in {r.user_district} → deliver to {r.dest_name}</div> : null}
-                        <div className="small muted">{r.action} · {meta?.conditions?.[r.condition]?.label} · {r.est_weight_kg} kg · {r.user_name} ({r.user_district})</div>
+                        <div className="small muted">{r.materials ? <>Recycling pass · {r.materials.map((m) => meta?.categories?.[m]?.label).join(', ')}</> : <>{r.action} · {meta?.conditions?.[r.condition]?.label} · {r.est_weight_kg} kg</>} · {r.user_name} ({r.user_district})</div>
                         <div className="label" style={{ marginTop: 4 }}>{r.code} · {timeAgo(r.created_at)} · {r.mode === 'pickup' ? <><Truck size={11} style={{ verticalAlign: -1 }} /> {r.courier_name || 'courier'} {r.slot || ''}</> : <><MapPin size={11} style={{ verticalAlign: -1 }} /> drop-off</>}</div>
                       </div>
                       <div className="row" style={{ gap: 6 }}>
                         {actionsFor(r).map(([s, label, I]) => <Button key={s} size="sm" variant={s === 'rejected' ? 'danger' : s === 'completed' || s === 'accepted' ? 'ink' : 'ghost'} icon={I} loading={busy === `${r.id}-${s}`} onClick={() => move(r, s)}>{label}</Button>)}
-                        {r.status === 'completed' && !r.as_courier && <span className="tag leaf">+{r.points_awarded} pts credited</span>}
+                        {r.status === 'completed' && !r.as_courier && <span className="tag leaf">{r.verified_kg != null && <><Scale size={11} /> {r.verified_kg} kg · </>}+{r.points_awarded} pts verified</span>}
                         {r.as_courier && r.status === 'requested' && <span className="tag">Waiting for {r.dest_name}</span>}
                       </div>
                     </div>
@@ -134,6 +139,7 @@ export default function Partner() {
           </div>
         </motion.div>
       </Stagger>
+      <VerifyPass open={!!verify} onClose={() => setVerify(null)} request={verify?.request} to={verify?.to} onDone={() => reload(true)} />
       <SettingsModal open={settings} onClose={() => setSettings(false)} partner={partner} categories={data.categories} onSaved={() => reload(true)} />
     </Page>
   );

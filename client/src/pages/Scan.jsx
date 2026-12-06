@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Camera, Check, ChevronDown, PenLine, ShieldCheck, Truck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, Check, ChevronDown, PenLine, Recycle, ShieldCheck, Truck } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useApp } from '../lib/store.jsx';
 import { prepareImage } from '../lib/image.js';
@@ -9,7 +9,7 @@ import { classifyLocally, loadMobileNet } from '../lib/mobilenet.js';
 import { celebrate } from '../lib/fx.js';
 import { slots } from '../lib/util.js';
 import { CATEGORY_PHOTOS } from '../../../shared/photos.js';
-import { Button, Lines, Meter, Page, Photo, Pills, Switch, ease, itemSrc } from '../components/ui.jsx';
+import { Button, ConditionCheck, Lines, Meter, Page, PassQR, Photo, Pills, Switch, conditionFromCheck, ease, itemSrc } from '../components/ui.jsx';
 
 const STEPS = ['Capture', 'Identify', 'Decide', 'Done'];
 
@@ -39,17 +39,18 @@ export default function Scan() {
       const p = await prepareImage(file);
       setPhoto(p); setStep(1); setAi({ status: 'running' }); setForm(null);
       const r = await identify(p, meta);
-      const cat = meta.categories[r.category] ? r.category : null;
-      setAi({ status: 'done', ...r });
+      const recyclable = meta.recyclables.includes(r.category) ? r.category : null;
+      const cat = meta.scanCategories.includes(r.category) ? r.category : null;
+      setAi({ status: 'done', ...r, recyclable, hint: r.condition || null });
       setForm({
-        title: r.item_name || '', category: cat || '', condition: r.condition || (cat && ['plastic', 'glass', 'metal', 'paper', 'batteries'].includes(cat) ? 'scrap' : 'good'),
+        title: recyclable ? '' : r.item_name || '', category: cat || '', check: {},
         est_weight_kg: r.est_weight_kg ?? (cat ? meta.categories[cat].weight : 1), est_value_eur: r.est_value_eur ?? (cat ? meta.categories[cat].value : 0),
         repairable: r.repairable ?? (cat ? meta.categories[cat].repairability >= 0.5 : false), hazardous: r.hazardous ?? (cat ? meta.categories[cat].hazardous : false),
         material: r.material || '', notes: r.condition_notes || '',
       });
     } catch (e) { toast({ kind: 'error', title: 'Could not read that image', body: e.message }); setStep(0); }
   };
-  const manual = () => { setPhoto(null); setAi({ status: 'done', source: 'manual' }); setForm({ title: '', category: '', condition: 'good', est_weight_kg: 1, est_value_eur: 0, repairable: false, hazardous: false, material: '', notes: '' }); setStep(1); };
+  const manual = () => { setPhoto(null); setAi({ status: 'done', source: 'manual' }); setForm({ title: '', category: '', check: {}, est_weight_kg: 1, est_value_eur: 0, repairable: false, hazardous: false, material: '', notes: '' }); setStep(1); };
   const reset = () => { setStep(0); setPhoto(null); setAi(null); setForm(null); setItem(null); setDone(null); };
   if (!meta) return null;
 
@@ -57,7 +58,7 @@ export default function Scan() {
     <Page>
       <div className="page-head" style={{ marginBottom: 26 }}>
         <div>
-          <div className="label">AI item scanner</div>
+          <div className="label">AI item scanner · bulky and higher-value items</div>
           <Lines className="h1" lines={['What gets a', <em key="e">second life</em>, 'today?']} />
         </div>
         <div className="row" style={{ gap: 18 }}>
@@ -72,8 +73,8 @@ export default function Scan() {
       {step === 0 && <Capture key="c" onPhoto={onPhoto} onManual={manual} meta={meta} />}
       {step === 1 && <Identify key="i" photo={photo} ai={ai} form={form} setForm={setForm} meta={meta} onBack={reset} onDone={(it) => { setItem(it); setStep(2); }} />}
       {step === 2 && item && <Decide key="r" item={item} photo={photo} meta={meta} onDone={(d) => { setDone(d); setStep(3); celebrate(); }} onEdit={() => {
-        setForm({ title: item.title, category: item.category, condition: item.condition, est_weight_kg: item.est_weight_kg, est_value_eur: item.est_value_eur, repairable: item.repairable, hazardous: item.hazardous, material: item.material || '', notes: item.notes || '' });
-        setAi({ status: 'done', source: item.ai_source, confidence: item.ai_confidence, editing: item.id });
+        setForm({ title: item.title, category: item.category, check: item.condition_check || {}, est_weight_kg: item.est_weight_kg, est_value_eur: item.est_value_eur, repairable: item.repairable, hazardous: item.hazardous, material: item.material || '', notes: item.notes || '' });
+        setAi({ status: 'done', source: item.ai_source, confidence: item.ai_confidence, editing: item.id, hint: item.condition_check ? null : item.condition });
         setStep(1);
       }} />}
       {step === 3 && done && <Done key="d" done={done} item={item} photo={photo} onAgain={reset} />}
@@ -115,8 +116,8 @@ function Capture({ onPhoto, onManual, meta }) {
           <div className="list">
             {[
               ['Private by design', 'Resized on your device; EXIF and GPS removed before upload.'],
-              [meta.ai.server ? 'Claude vision' : 'On-device AI', meta.ai.server ? 'Names the item, its material and visible wear.' : 'MobileNet runs in your browser. The photo never leaves your phone.'],
-              ['You stay in charge', 'Correct anything before the decision engine runs.'],
+              [meta.ai.server ? 'Gemini vision' : 'On-device AI', meta.ai.server ? 'Suggests what the item is: electronics, appliances, furniture, clothing, books and more.' : 'MobileNet runs in your browser. The photo never leaves your phone.'],
+              ['You confirm the condition', 'Three quick questions set the condition. The AI only suggests; you decide.'],
             ].map(([t, b], i) => (
               <div key={t} className="list-row" style={{ alignItems: 'flex-start' }}>
                 <span className="mono-n faint" style={{ width: 26 }}>0{i + 1}</span>
@@ -125,6 +126,11 @@ function Capture({ onPhoto, onManual, meta }) {
             ))}
           </div>
         </div>
+        <Link to="/recycle" className="card lift" style={{ textAlign: 'left', display: 'flex', gap: 14, alignItems: 'center', background: 'var(--paper-hi)' }}>
+          <Recycle size={20} />
+          <div style={{ flex: 1 }}><div className="title">Bottles, cans, glass, paper or batteries?</div><p className="small muted">No photo needed. Get a drop-off pass; the centre weighs what you bring.</p></div>
+          <ArrowRight size={18} />
+        </Link>
         <button className="card lift" onClick={onManual} style={{ textAlign: 'left', display: 'flex', gap: 14, alignItems: 'center' }}>
           <PenLine size={20} />
           <div style={{ flex: 1 }}><div className="title">No photo? Describe it instead</div><p className="small muted">Pick a category and condition by hand.</p></div>
@@ -135,7 +141,7 @@ function Capture({ onPhoto, onManual, meta }) {
   );
 }
 
-const PHASES = ['Removing location metadata', 'Reading shape, material and wear', 'Matching to 13 material categories'];
+const PHASES = ['Removing location metadata', 'Reading shape and material', 'Matching to 8 item categories'];
 
 function Identify({ photo, ai, form, setForm, meta, onBack, onDone }) {
   const { toast } = useApp();
@@ -148,16 +154,17 @@ function Identify({ photo, ai, form, setForm, meta, onBack, onDone }) {
     if (k === 'category' && meta.categories[v]) {
       const c = meta.categories[v];
       Object.assign(next, { est_weight_kg: c.weight, est_value_eur: c.value, repairable: c.repairability >= 0.5, hazardous: c.hazardous });
-      if (['plastic', 'glass', 'metal', 'paper', 'batteries'].includes(v)) next.condition = 'scrap';
     }
     return next;
   });
   const submit = async () => {
     if (!form.category) return toast({ kind: 'warning', title: 'Pick a category first' });
     if ((form.title || '').trim().length < 2) return toast({ kind: 'warning', title: 'Give the item a short name' });
+    if (!conditionFromCheck(form.check)) return toast({ kind: 'warning', title: 'Answer the three condition questions', body: 'Your answers set the condition, not the AI.' });
     setBusy(true);
     try {
-      const body = { ...form, est_weight_kg: Number(form.est_weight_kg), est_value_eur: Number(form.est_value_eur), ai_source: ai.source, ai_confidence: ai.confidence, ai_labels: (ai.labels || []).map((l) => l.label), image: photo?.dataUrl };
+      const { check, ...rest } = form;
+      const body = { ...rest, condition_check: check, est_weight_kg: Number(form.est_weight_kg), est_value_eur: Number(form.est_value_eur), ai_source: ai.source, ai_confidence: ai.confidence, ai_labels: (ai.labels || []).map((l) => l.label), image: photo?.dataUrl };
       onDone(ai.editing ? await api.patch(`/items/${ai.editing}`, body) : await api.post('/items', body));
     } catch (e) { toast({ kind: 'error', title: 'Could not save', body: e.message }); } finally { setBusy(false); }
   };
@@ -172,7 +179,7 @@ function Identify({ photo, ai, form, setForm, meta, onBack, onDone }) {
           {running && <motion.div className="scanline" animate={{ top: ['6%', '92%', '6%'] }} transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }} />}
           <div className="hud">
             {running ? <span className="tag"><span className="dot-live" /><motion.span key={phase} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>{PHASES[phase]}…</motion.span></span>
-              : ai?.source && <span className="tag">{ai.source === 'claude' ? 'Claude vision' : ai.source === 'mobilenet' ? 'On-device MobileNet' : 'Manual entry'}{ai.confidence ? ` · ${Math.round(ai.confidence * 100)}%` : ''}</span>}
+              : ai?.source && <span className="tag">{ai.source === 'gemini' ? 'Gemini vision' : ai.source === 'claude' ? 'Claude vision (fallback)' : ai.source === 'mobilenet' ? 'On-device MobileNet' : 'Manual entry'}{ai.confidence ? ` · ${Math.round(ai.confidence * 100)}%` : ''}</span>}
             {photo?.bytes && !running && <span className="tag"><ShieldCheck size={12} /> {Math.round(photo.bytes / 1024)} KB · GPS removed</span>}
           </div>
         </div>
@@ -190,12 +197,21 @@ function Identify({ photo, ai, form, setForm, meta, onBack, onDone }) {
           </div>
         ) : (
           <div className="stack s2">
+            {ai.recyclable && (
+              <div className="card" style={{ background: 'var(--paper-hi)', padding: 16 }}>
+                <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
+                  <Recycle size={20} />
+                  <div className="grow"><div className="title" style={{ fontSize: 15 }}>This looks like {meta.categories[ai.recyclable].label.toLowerCase()}</div><p className="small muted">Everyday recyclables need no photo. Get a drop-off pass; points follow the weight the centre records.</p></div>
+                </div>
+                <div className="row" style={{ marginTop: 12 }}><Link className="btn signal sm" to={`/recycle?materials=${ai.recyclable}`}>Get a drop-off pass <ArrowRight size={15} /></Link><span className="tiny faint">or pick the right item category below</span></div>
+              </div>
+            )}
             <div><div className="h3">{ai.source === 'manual' ? 'Describe your item' : 'Does this look right?'}</div><p className="small muted" style={{ marginTop: 6 }}>{ai.category === null && ai.source === 'mobilenet' ? 'The model wasn’t sure. Pick the closest category.' : 'Correct anything the AI got wrong.'}</p></div>
             <div className="field"><label htmlFor="it-name">Name</label><input id="it-name" className="input" value={form.title} onChange={set('title')} placeholder="e.g. Bluetooth speaker" /></div>
             <div className="field">
               <label>Category</label>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: 8 }}>
-                {Object.entries(meta.categories).map(([k, c]) => (
+                {meta.scanCategories.map((k) => [k, meta.categories[k]]).map(([k, c]) => (
                   <motion.button key={k} type="button" whileTap={{ scale: 0.95 }} onClick={() => set('category')(k)} style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', textAlign: 'left', boxShadow: form.category === k ? '0 0 0 2px var(--ink)' : '0 0 0 1px var(--line)', transition: 'box-shadow .25s' }}>
                     <Photo src={CATEGORY_PHOTOS[k][0]} ratio="1/1" alt="" w={240} sizes="100px" />
                     <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '18px 8px 7px', fontSize: 11.5, fontWeight: 600, lineHeight: 1.15, color: '#fff', background: 'linear-gradient(transparent, rgba(21,20,15,.78))' }}>{c.label}</span>
@@ -204,9 +220,9 @@ function Identify({ photo, ai, form, setForm, meta, onBack, onDone }) {
                 ))}
               </div>
             </div>
-            <div className="field"><label>Condition · {meta.conditions[form.condition]?.desc}</label>
-              <Pills id="cond" value={form.condition} onChange={set('condition')} options={Object.entries(meta.conditions).map(([k, c]) => ({ value: k, label: c.label }))} />
-            </div>
+            <div className="hair" />
+            <div><div className="label">Condition check</div><p className="tiny faint" style={{ marginTop: 4 }}>A photo can't tell if it works. Your answers set the condition.</p></div>
+            <ConditionCheck value={form.check} onChange={set('check')} hint={ai.hint} conditions={meta.conditions} />
             <div className="grid g2" style={{ gap: 12 }}>
               <div className="field"><label htmlFor="it-kg">Weight (kg)</label><input id="it-kg" type="number" step="0.05" min="0" className="input mono-n" value={form.est_weight_kg} onChange={set('est_weight_kg')} /></div>
               <div className="field"><label htmlFor="it-eur">Value (€)</label><input id="it-eur" type="number" step="1" min="0" className="input mono-n" value={form.est_value_eur} onChange={set('est_value_eur')} /></div>
@@ -337,7 +353,7 @@ function RequestPanel({ item, opt, onDone }) {
         )}
       </AnimatePresence>
       <div className="row between" style={{ marginTop: 22 }}>
-        <div><div className="num" style={{ fontSize: 40 }}>+{opt.points}</div><div className="tiny faint">points once {opt.action === 'recycle' ? 'the centre' : 'the partner'} confirms</div></div>
+        <div><div className="num" style={{ fontSize: 40 }}>+{opt.points}</div><div className="tiny faint">{opt.action === 'recycle' ? 'estimated; final points follow the weight the centre records' : 'estimated; credited when the partner scans your pass'}</div></div>
         <Button variant="signal" size="lg" loading={busy} onClick={submit} arrow>Confirm</Button>
       </div>
     </div>
@@ -358,7 +374,7 @@ function ListingPanel({ item, opt, onDone, onSwitch }) {
     <div className="card" style={{ padding: 24 }}>
       <div className="label">Marketplace listing</div>
       <div className="h3" style={{ margin: '6px 0 6px' }}>Pass it to a neighbour</div>
-      <p className="small muted" style={{ marginBottom: 16 }}>Payment is held in escrow until you both confirm the hand-over.</p>
+      <p className="small muted" style={{ marginBottom: 16 }}>Payment is held in escrow. At the hand-over the buyer shows you a code; entering it releases payment and points.</p>
       {onSwitch && <button className="link small" style={{ marginBottom: 12 }} onClick={onSwitch}><ArrowLeft size={13} /> Sell to a store instead</button>}
       <div className="stack s2">
         <Pills id="kind" value={kind} onChange={setKind} options={[{ value: 'sale', label: 'Sell' }, { value: 'free', label: 'Give away' }, { value: 'swap', label: 'Swap' }]} />
@@ -366,7 +382,7 @@ function ListingPanel({ item, opt, onDone, onSwitch }) {
         <div className="field"><label htmlFor="ls-desc">Description</label><textarea id="ls-desc" className="textarea" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Condition, size, pickup area…" /></div>
       </div>
       <div className="row between" style={{ marginTop: 22 }}>
-        <div><div className="num" style={{ fontSize: 40 }}>+{opt.points}</div><div className="tiny faint">points on hand-over</div></div>
+        <div><div className="num" style={{ fontSize: 40 }}>+{opt.points}</div><div className="tiny faint">when the buyer gives you their hand-over code</div></div>
         <Button variant="signal" size="lg" loading={busy} onClick={submit} arrow>Publish</Button>
       </div>
     </div>
@@ -388,10 +404,15 @@ function Done({ done, item, photo, onAgain }) {
           <p className="muted small">{isReq ? <><strong>{done.request.partner_name}</strong> was notified in real time. You’ll hear from us at every step.</> : 'We’ll let you know the moment someone reserves it.'}</p>
           <div className="perf" style={{ margin: '12px -22px' }} />
           <div className="row wr" style={{ gap: 6 }}>
-            <span className="tag">+{done.opt.points} pts pending</span>
+            <span className="tag">~{done.opt.points} pts after verification</span>
             <span className="tag leaf">{done.opt.co2_kg} kg CO₂e</span>
             {isReq && done.request.mode === 'pickup' && <span className="tag"><Truck size={12} /> {done.request.slot}</span>}
           </div>
+          {isReq && done.request.handover_code && (
+            <div style={{ marginTop: 16 }}>
+              <PassQR code={done.request.handover_code} size={168} caption={done.request.mode === 'pickup' ? 'Show this to the courier at your door. Points are added only after the pass is scanned.' : `Show this at ${done.request.partner_name}. Points are added only after they scan it.`} />
+            </div>
+          )}
         </div>
         <motion.div className="stamp" style={{ position: 'absolute', right: 18, top: 18, color: 'var(--signal)' }} initial={{ opacity: 0, scale: 2, rotate: -40 }} animate={{ opacity: 1, scale: 1, rotate: -14 }} transition={{ type: 'spring', stiffness: 240, damping: 14, delay: 0.4 }}>
           <span>Sent<b>{isReq ? done.opt.label : 'Listed'}</b>{new Date().getFullYear()}</span>

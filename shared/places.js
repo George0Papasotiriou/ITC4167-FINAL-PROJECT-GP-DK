@@ -15,8 +15,8 @@ export const PLACES = [
   { name: 'Neos Kosmos', city: 'Athens', region: 'Attica', lat: 37.9580, lng: 23.7300, tier: 0 },
   { name: 'Gazi', city: 'Athens', region: 'Attica', lat: 37.9780, lng: 23.7120, tier: 0 },
   { name: 'Psyrri', city: 'Athens', region: 'Attica', lat: 37.9790, lng: 23.7240, tier: 0 },
-  { name: 'Kallithea', city: 'Athens', region: 'Attica', lat: 37.9550, lng: 23.7020, tier: 0 },
-  { name: 'Zografou', city: 'Athens', region: 'Attica', lat: 37.9750, lng: 23.7700, tier: 0 },
+  { name: 'Kallithea', city: 'Kallithea', region: 'Attica', lat: 37.9550, lng: 23.7020, tier: 1 },
+  { name: 'Zografou', city: 'Zografou', region: 'Attica', lat: 37.9750, lng: 23.7700, tier: 1 },
   // Greater Attica
   { name: 'Piraeus', city: 'Piraeus', region: 'Attica', lat: 37.9420, lng: 23.6465, tier: 2 },
   { name: 'Kifisia', city: 'Kifisia', region: 'Attica', lat: 38.0736, lng: 23.8114, tier: 1 },
@@ -68,12 +68,22 @@ export const PLACES = [
   { name: 'Fira (Santorini)', city: 'Santorini', region: 'South Aegean', lat: 36.4167, lng: 25.4317, tier: 1 },
 ];
 
+/**
+ * Pilot scope: the app launches in ONE municipality (the Municipality of Athens) before it grows.
+ * Only these neighbourhoods can register, get matched and earn points; everywhere else in the list
+ * is the expansion roadmap and joins a waitlist.
+ */
+export const PILOT = { name: 'Municipality of Athens', city: 'Athens', center: { lat: 37.9755, lng: 23.7348 }, radiusKm: 6 };
+export const PILOT_PLACES = PLACES.filter((p) => p.city === PILOT.city);
+export const EXPANSION = PLACES.filter((p) => p.city !== PILOT.city);
+export const inPilot = (place) => !!place && place.city === PILOT.city;
+
 export const placeByName = (name) => PLACES.find((p) => p.name === name);
 
-export function nearestPlace(lat, lng) {
-  let best = PLACES[0];
+export function nearestPlace(lat, lng, list = PLACES) {
+  let best = list[0];
   let bd = Infinity;
-  for (const p of PLACES) {
+  for (const p of list) {
     const d = (p.lat - lat) ** 2 + ((p.lng - lng) * Math.cos((lat * Math.PI) / 180)) ** 2;
     if (d < bd) { bd = d; best = p; }
   }

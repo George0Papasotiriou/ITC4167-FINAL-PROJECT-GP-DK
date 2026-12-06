@@ -5,7 +5,7 @@ import QRCode from 'qrcode';
 import { clearSession, issueMfaChallenge, issueSession, publicUser, readMfaChallenge, requireAuth } from '../auth.js';
 import { audit, credit, notify } from '../lib/services.js';
 import { decrypt, encrypt, generateSecret, otpauthUri, recoveryCodes, verifyTotp } from '../lib/totp.js';
-import { nearestPlace, placeByName } from '../../shared/places.js';
+import { PILOT, inPilot, nearestPlace, placeByName } from '../../shared/places.js';
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts, try again in a few minutes.' } });
 const mfaLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 15, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many codes tried. Wait a few minutes.' } });
@@ -19,10 +19,10 @@ export function resolveLocation({ place, lat, lng }) {
     const rl = Math.round(Number(lat) * 100) / 100;
     const rg = Math.round(Number(lng) * 100) / 100;
     const p = nearestPlace(rl, rg);
-    return { district: p.name, city: p.city, lat: rl, lng: rg };
+    return { district: p.name, city: p.city, lat: rl, lng: rg, pilot: inPilot(p) };
   }
   const p = placeByName(place) || placeByName('Pangrati');
-  return { district: p.name, city: p.city, lat: p.lat, lng: p.lng };
+  return { district: p.name, city: p.city, lat: p.lat, lng: p.lng, pilot: inPilot(p) };
 }
 
 export default function authRoutes(db) {
@@ -37,6 +37,12 @@ export default function authRoutes(db) {
     if (!consents.terms) return res.status(400).json({ error: 'Please accept the terms and privacy notice' });
     if (db.prepare('SELECT id FROM users WHERE email = ?').get(email.toLowerCase())) return res.status(409).json({ error: 'An account with this email already exists' });
     const loc = resolveLocation({ place, lat: consents.location ? lat : undefined, lng: consents.location ? lng : undefined });
+    // Pilot scope: only residents of the pilot municipality can open an account; others join the waitlist.
+    if (!loc.pilot) {
+      db.prepare('INSERT OR IGNORE INTO waitlist (email, place, city) VALUES (?,?,?)').run(String(email).toLowerCase(), loc.district, loc.city);
+      audit(db, req, 'auth.waitlist', 'waitlist', null, { city: loc.city });
+      return res.status(403).json({ error: `RecyclingHub is in its pilot phase in the ${PILOT.name}. We added you to the waitlist for ${loc.city}.`, waitlisted: true, city: loc.city });
+    }
     const info = db.prepare(`INSERT INTO users (name, email, password_hash, role, district, city, lat, lng, avatar_hue, consent_analytics, consent_location, consent_marketing) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(String(name).trim().slice(0, 60), email.toLowerCase(), bcrypt.hashSync(password, 10), 'citizen', loc.district, loc.city, loc.lat, loc.lng, Math.floor(Math.random() * 360), consents.analytics ? 1 : 0, consents.location ? 1 : 0, consents.marketing ? 1 : 0);
     const user = byId(info.lastInsertRowid);

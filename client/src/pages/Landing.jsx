@@ -10,29 +10,29 @@ import { homeFor } from '../App.jsx';
 
 const PASSPORTS = [
   { id: 'photo-1505740420928-5e560c06d30e', code: 'RH-22CC0E', title: 'Wireless headphones', from: 'Pangrati, Athens', life: 'Repaired', where: 'Repair Café Exarchia', pts: 86, co2: '20.4' },
-  { id: 'photo-1586023492125-27b2c045efd7', code: 'RH-7A1F09', title: 'Mustard armchair', from: 'Ano Poli, Thessaloniki', life: 'Sold', where: 'Marketplace · €45', pts: 65, co2: '37.5' },
-  { id: 'photo-1611312449408-fcece27cdbb7', code: 'RH-B04D2E', title: 'Denim jacket', from: 'Heraklion, Crete', life: 'Donated', where: 'Heraklion Solidarity Hub', pts: 68, co2: '9.0' },
+  { id: 'photo-1586023492125-27b2c045efd7', code: 'RH-7A1F09', title: 'Mustard armchair', from: 'Koukaki, Athens', life: 'Sold', where: 'Marketplace · €45', pts: 65, co2: '37.5' },
+  { id: 'photo-1611312449408-fcece27cdbb7', code: 'RH-B04D2E', title: 'Denim jacket', from: 'Kypseli, Athens', life: 'Donated', where: 'Heart of Athens Charity', pts: 68, co2: '9.0' },
 ];
 
 const MARQUEE = [
-  ['photo-1507473885765-e6ed057f782c', 'Desk lamp', 'Sold · Patras'],
-  ['photo-1523740856324-f2ce89135981', 'Beach cruiser', 'Repaired · Volos'],
-  ['photo-1587654780291-39c9404d746b', 'LEGO bricks', 'Donated · Larissa'],
-  ['photo-1616118132534-381148898bb4', 'PET bottles', 'Recycled · Athens'],
-  ['photo-1573866926487-a1865558a9cf', 'Chesterfield sofa', 'Swapped · Chania'],
-  ['photo-1669801158950-f663cf15298c', 'Vinyl records', 'Sold · Ioannina'],
-  ['photo-1592156328697-079f6ee0cfa5', 'Frying pan', 'Donated · Kalamata'],
-  ['photo-1618384887929-16ec33fab9ef', 'Keyboard', 'Repaired · Thessaloniki'],
-  ['photo-1645871317023-00ca188755de', 'Glass jars', 'Reused · Corfu'],
-  ['photo-1560209617-059c0bd661ba', 'Old phones', 'Recycled · Rhodes'],
+  ['photo-1507473885765-e6ed057f782c', 'Desk lamp', 'Sold · Pangrati'],
+  ['photo-1523740856324-f2ce89135981', 'Beach cruiser', 'Repaired · Koukaki'],
+  ['photo-1587654780291-39c9404d746b', 'LEGO bricks', 'Donated · Plaka'],
+  ['photo-1616118132534-381148898bb4', 'PET bottles', 'Recycled · Gazi'],
+  ['photo-1573866926487-a1865558a9cf', 'Chesterfield sofa', 'Swapped · Exarchia'],
+  ['photo-1669801158950-f663cf15298c', 'Vinyl records', 'Sold · Psyrri'],
+  ['photo-1592156328697-079f6ee0cfa5', 'Frying pan', 'Donated · Kolonaki'],
+  ['photo-1618384887929-16ec33fab9ef', 'Keyboard', 'Repaired · Ampelokipoi'],
+  ['photo-1645871317023-00ca188755de', 'Glass jars', 'Reused · Neos Kosmos'],
+  ['photo-1560209617-059c0bd661ba', 'Old phones', 'Recycled · Kypseli'],
 ];
 
 const STEPS = [
-  { k: '01', t: 'Snap it.', b: 'Photograph anything you no longer need. The picture is resized on your phone and its location data is stripped before it leaves.', id: 'photo-1560209617-059c0bd661ba', tag: 'Scanning…' },
-  { k: '02', t: 'It reads the object.', b: 'Vision AI names the item, its material and visible wear. You can correct anything; you know your things best.', id: 'photo-1517420704952-d9f39e95b43e', tag: 'Small electronics · Broken' },
+  { k: '01', t: 'Snap it, or skip the photo.', b: 'Photograph bulky or valuable things: electronics, appliances, furniture, clothes, books. Bottles, cans, glass, paper and batteries need no photo; you get a QR drop-off pass instead.', id: 'photo-1560209617-059c0bd661ba', tag: 'Scanning…' },
+  { k: '02', t: 'AI suggests, you confirm.', b: 'Vision AI suggests what the item is. Three quick questions (does it work, how worn, anything missing?) set its condition, because a photo can’t tell.', id: 'photo-1517420704952-d9f39e95b43e', tag: 'Small electronics · Works partly' },
   { k: '03', t: 'It finds the best next life.', b: 'Five options scored against the EU waste hierarchy, with the reasons shown. Repair beats recycle whenever it can.', id: 'photo-1550041473-d296a3a8a18a', tag: 'Repair · 80/100' },
   { k: '04', t: 'Someone nearby takes it.', b: 'The closest partner with free capacity gets the request live: a repair café, charity, thrift store, recycler or courier.', id: 'photo-1745407863651-e7c49ef1c8df', tag: 'Courier · tomorrow 09:00' },
-  { k: '05', t: 'Its journey is stamped.', b: 'Points land only when the partner confirms the hand-over. Your passport fills with real, verified second lives.', id: 'photo-1604072374690-0e7d7bddd54e', tag: '+86 pts · 20.4 kg CO₂e' },
+  { k: '05', t: 'A partner verifies it.', b: 'Points land only when a partner scans your QR pass, a recycling centre records the weight, or a buyer gives you their hand-over code. No verification, no points.', id: 'photo-1604072374690-0e7d7bddd54e', tag: 'QR scanned · 3.2 kg · +31 pts' },
 ];
 
 const LIVES = [
@@ -61,7 +61,7 @@ export default function Landing() {
     setBusy(role);
     try { const { user: u } = await api.post('/auth/demo', { role }); setUser(u); navigate(homeFor(u)); } catch (e) { toast({ kind: 'error', title: 'Could not open the demo', body: e.message }); } finally { setBusy(null); }
   };
-  const cities = useMemo(() => new Set(partners.map((p) => p.city)).size, [partners]);
+  const neighbourhoods = useMemo(() => new Set(partners.map((p) => p.district)).size, [partners]);
 
   return (
     <div>
@@ -70,7 +70,8 @@ export default function Landing() {
           <Link to="/"><Wordmark /></Link>
           <div className="row hide-m" style={{ gap: 26 }}>
             <a href="#how" className="link small">How it works</a>
-            <a href="#greece" className="link small">Across Greece</a>
+            <a href="#pilot" className="link small">Athens pilot</a>
+            <a href="#partners" className="link small">For partners</a>
             <a href="#demo" className="link small">Live demo</a>
           </div>
           <div className="row" style={{ gap: 8 }}>
@@ -84,13 +85,13 @@ export default function Landing() {
 
       <header className="hero wrap">
         <motion.div className="label" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 }} style={{ marginBottom: 26 }}>
-          The circular economy, Greece · Est. 2026
+          Pilot · Municipality of Athens · 2026
         </motion.div>
         <div className="hero-grid">
           <div>
             <Lines className="display" lines={['Every thing', 'deserves a', <em key="e" className="signal">second life.</em>]} delay={0.1} />
             <motion.p className="muted" style={{ fontSize: 'clamp(17px, 1.6vw, 20px)', maxWidth: 540, margin: '30px 0 34px' }} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.65, duration: 0.9, ease }}>
-              Photograph what you no longer need. RecyclingHub works out whether to repair, donate, sell, swap or recycle it, connects you with the right people nearby, and records every verified second life in your passport.
+              Photograph the bulky or valuable things you no longer need, or grab a QR pass for your recycling. RecyclingHub finds the best next life nearby, and you earn points only when a partner verifies the hand-over.
             </motion.p>
             <motion.div className="row wr" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.8, duration: 0.8, ease }}>
               <a href="#demo" className="btn signal lg">Try the live demo <ArrowRight size={18} className="arrow" /></a>
@@ -131,33 +132,60 @@ export default function Landing() {
         <Lives />
       </section>
 
-      <section id="greece" className="wrap" style={{ padding: '60px clamp(16px,3.4vw,40px) 110px' }}>
+      <section id="pilot" className="wrap" style={{ padding: '60px clamp(16px,3.4vw,40px) 110px' }}>
         <div className="split" style={{ alignItems: 'center', gap: 50 }}>
           <div className="stack s3">
-            <span className="label">(03) Across Greece</span>
-            <Lines as="h2" className="h1" lines={['From Corfu to', 'Rhodes, there’s', <em key="e">someone nearby.</em>]} inView />
-            <Reveal><p className="muted" style={{ maxWidth: 470 }}>Recycling centres, repair cafés, charities, thrift stores and couriers in {cities || 'dozens of'} places, matched to you by distance and live capacity. Every dot on the right is a partner in the network.</p></Reveal>
+            <span className="label">(03) Athens pilot</span>
+            <Lines as="h2" className="h1" lines={['One city first.', 'Done properly,', <em key="e">then the next.</em>]} inView />
+            <Reveal><p className="muted" style={{ maxWidth: 470 }}>We start in the Municipality of Athens: {neighbourhoods || 'ten'} neighbourhoods, {partners.length || 'a dozen'} partners and one operator desk. The pilot tests verification, partner workload and real demand before RecyclingHub grows. People outside the pilot can join the waitlist.</p></Reveal>
             <div className="ledger" style={{ gridAutoColumns: 'minmax(0,1fr)' }}>
               <div><span className="label">Partners</span><span className="num"><Count value={partners.length} /></span></div>
-              <div><span className="label">Places</span><span className="num"><Count value={cities} /></span></div>
+              <div><span className="label">Neighbourhoods</span><span className="num"><Count value={neighbourhoods} /></span></div>
               <div><span className="label">kg CO₂e saved</span><span className="num"><Count value={stats?.co2_kg || 0} /></span></div>
             </div>
+            <Reveal>
+              <div className="stack" style={{ gap: 6 }}>
+                {[['Phase 1 · now', 'Municipality of Athens pilot: citizens, partner portal, verified rewards'], ['Phase 2', 'Neighbouring municipalities (Kallithea, Zografou, Piraeus)'], ['Phase 3', 'Thessaloniki, Patras and Heraklion, using the pilot’s results']].map(([p, t], i) => (
+                  <div key={p} className="row" style={{ gap: 12 }}><span className={`tag ${i === 0 ? 'signal' : ''}`} style={{ minWidth: 92, justifyContent: 'center' }}>{p}</span><span className="small muted">{t}</span></div>
+                ))}
+              </div>
+            </Reveal>
           </div>
-          <GreeceDots partners={partners} />
+          <PilotDots partners={partners} />
         </div>
+      </section>
+
+      <section id="partners" className="wrap" style={{ padding: '30px clamp(16px,3.4vw,40px) 110px' }}>
+        <div className="row between top wr" style={{ marginBottom: 30 }}>
+          <span className="label">(04) For partners</span>
+          <Lines as="h2" className="h1" lines={['A portal for the', <em key="e">people who do the work.</em>]} inView />
+        </div>
+        <div className="grid g4">
+          {[
+            ['Scan & verify', 'Scan the citizen’s QR pass or type its code. Points are credited only at this moment.'],
+            ['Weigh it', 'Recycling centres record the weight received; points follow the scale, within plausible limits.'],
+            ['Manage capacity', 'Set weekly capacity and accepted categories. Full partners stop receiving matches.'],
+            ['Plan ahead', 'A 7-day volume forecast, live inbox and a REST API with keys for your own systems.'],
+          ].map(([t, b], i) => (
+            <Reveal key={t} delay={i * 0.06}>
+              <div className="card" style={{ height: '100%' }}><span className="mono-n" style={{ color: 'var(--signal)' }}>0{i + 1}</span><div className="h3" style={{ margin: '8px 0 6px' }}>{t}</div><p className="small muted">{b}</p></div>
+            </Reveal>
+          ))}
+        </div>
+        <p className="small faint" style={{ marginTop: 16 }}>Try it: open the <button className="link" onClick={() => demo('partner')} disabled={!!busy}>recycling-centre portal</button> and verify the demo citizen’s pending drop-off pass.</p>
       </section>
 
       <section id="demo" className="wrap" style={{ padding: '40px clamp(16px,3.4vw,40px) 120px' }}>
         <div className="row between top wr" style={{ marginBottom: 30 }}>
-          <span className="label">(04) Live demo</span>
+          <span className="label">(05) Live demo</span>
           <Lines as="h2" className="h1" lines={['Step into', <em key="e">any role.</em>]} inView />
         </div>
         <div className="grid g4">
           {[
-            ['citizen', 'Citizen', 'Alex · Pangrati, Athens', 'Scan, decide, track and trade. Earn points for verified actions.', 'photo-1567113463300-102a7eb3cb26'],
-            ['partner', 'Recycling centre', 'Athens Central Recycling', 'Process live requests, manage capacity, read the 7-day forecast.', 'photo-1611284446314-60a58ac0deb9'],
-            ['repair', 'Repair café', 'ReFix Repair Café', 'Accept repairs, schedule courier pickups, complete jobs.', 'photo-1550041473-d296a3a8a18a'],
-            ['admin', 'City operator', 'Eco Operations Desk', 'National KPIs, anomaly alerts, audit trail and integration health.', 'photo-1602769247692-126fdf1f1da6'],
+            ['citizen', 'Citizen', 'Alex · Pangrati, Athens', 'Scan bulky items, get recycling passes, trade. Earn points for verified actions.', 'photo-1567113463300-102a7eb3cb26'],
+            ['partner', 'Recycling centre portal', 'Athens Central Recycling', 'Scan passes, record weights, manage capacity, read the forecast.', 'photo-1611284446314-60a58ac0deb9'],
+            ['repair', 'Repair café portal', 'ReFix Repair Café', 'Accept repairs, verify drop-offs, complete jobs.', 'photo-1550041473-d296a3a8a18a'],
+            ['admin', 'City operator', 'Eco Operations Desk', 'Pilot KPIs, anti-gaming alerts, audit trail and integration health.', 'photo-1602769247692-126fdf1f1da6'],
           ].map(([role, t, who, body, id], i) => (
             <Reveal key={role} delay={i * 0.07}>
               <button className="card pad0 lift zoom-host" onClick={() => demo(role)} disabled={!!busy} style={{ width: '100%', textAlign: 'left', display: 'block' }}>
@@ -329,24 +357,24 @@ function Lives() {
   );
 }
 
-/** Greece drawn only with partner dots (equirectangular, cos-corrected). */
-function GreeceDots({ partners }) {
-  const W = 500, H = 510;
-  const box = { minLat: 34.8, maxLat: 41.8, minLng: 19.3, maxLng: 28.6 };
-  const k = Math.cos((38.3 * Math.PI) / 180);
+/** The pilot area drawn only with partner dots (equirectangular, cos-corrected). */
+function PilotDots({ partners }) {
+  const W = 500, H = 470;
+  const box = { minLat: 37.950, maxLat: 38.010, minLng: 23.700, maxLng: 23.775 };
+  const k = Math.cos((37.98 * Math.PI) / 180);
   const sx = W / ((box.maxLng - box.minLng) * k);
   const sy = H / (box.maxLat - box.minLat);
   const s = Math.min(sx, sy);
   const proj = (lat, lng) => [((lng - box.minLng) * k) * s, (box.maxLat - lat) * s];
   const placed = partners.map((p) => ({ ...p, xy: proj(p.lat, p.lng) }));
-  const labels = [['Thessaloniki', 40.64, 22.94], ['Athens', 37.98, 23.73], ['Patras', 38.25, 21.73], ['Heraklion', 35.34, 25.14], ['Ioannina', 39.66, 20.85], ['Rhodes', 36.43, 28.22]];
+  const labels = [['Kypseli', 38.000, 23.740], ['Exarchia', 37.987, 23.733], ['Gazi', 37.978, 23.712], ['Pangrati', 37.968, 23.747], ['Koukaki', 37.965, 23.725], ['Neos Kosmos', 37.958, 23.731], ['Ampelokipoi', 37.988, 23.760]];
   const COLORS = { recycling_center: '#7552C7', repair_shop: '#3B63D6', charity: '#D9576B', second_hand: '#D99A2B', courier: '#1F5D3E' };
   return (
     <div className="card" style={{ padding: 18, background: 'var(--paper-hi)' }}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Map of partners across Greece">
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Map of pilot partners in the Municipality of Athens">
         {Array.from({ length: 8 }).map((_, i) => <line key={i} x1="0" x2={W} y1={(i + 1) * (H / 9)} y2={(i + 1) * (H / 9)} stroke="rgba(21,20,15,.06)" />)}
         {placed.map((p, i) => (
-          <motion.circle key={p.id} cx={p.xy[0]} cy={p.xy[1]} r={p.city === 'Athens' ? 2.6 : 3.6} fill={COLORS[p.type] || '#15140F'}
+          <motion.circle key={p.id} cx={p.xy[0]} cy={p.xy[1]} r={7} fill={COLORS[p.type] || '#15140F'}
             initial={{ opacity: 0, scale: 0 }} whileInView={{ opacity: 0.9, scale: 1 }} viewport={{ once: true }} transition={{ delay: 0.2 + (i % 60) * 0.015, duration: 0.6, ease }} />
         ))}
         {labels.map(([n, la, lo]) => {

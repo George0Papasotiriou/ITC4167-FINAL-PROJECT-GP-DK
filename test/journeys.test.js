@@ -45,7 +45,7 @@ before(async () => {
   await demo('admin', 'admin');
   await register('alice', 'Pangrati'); // seller
   await register('bob', 'Koukaki'); // buyer
-  await register('carol', 'Thessaloniki'); // second buyer, other city
+  await register('carol', 'Kypseli'); // second buyer, other neighbourhood
 });
 after(() => { server.close(); db.close(); });
 
@@ -119,7 +119,8 @@ describe('citizen ↔ partner ↔ courier: request lifecycle', () => {
   });
 
   test('state machine: illegal edges refused, legal path works, points once', async () => {
-    const step = (who, status) => call(who, 'POST', `/partner/requests/${req.id}/status`, { status });
+    const step = (who, status, extra = {}) => call(who, 'POST', `/partner/requests/${req.id}/status`, { status, ...extra });
+    assert.match(req.handover_code, /^[A-HJ-NP-Z2-9]{6}$/, 'the citizen gets a 6-character pass code');
     assert.equal((await step('repair', 'completed')).status, 409, 'requested → completed');
     assert.equal((await step('repair', 'in_transit')).status, 409, 'requested → in_transit');
     assert.equal((await step('repair', 'accepted')).status, 200);
@@ -127,13 +128,18 @@ describe('citizen ↔ partner ↔ courier: request lifecycle', () => {
     assert.equal((await step('repair', 'scheduled')).status, 200);
     assert.equal((await step('courier', 'accepted')).status, 403, 'courier may not accept');
     assert.equal((await step('courier', 'completed')).status, 403, 'courier may not complete');
-    assert.equal((await step('courier', 'in_transit')).status, 200, 'courier confirms collection');
+    assert.equal((await step('courier', 'in_transit')).status, 422, 'no collection without the QR pass');
+    assert.equal((await step('courier', 'in_transit', { code: 'AAAAAA' })).status, 422, 'wrong code refused');
+    assert.equal((await step('courier', 'in_transit', { code: req.handover_code.toLowerCase() })).status, 200, 'courier scans the pass at the door');
     assert.ok((await call('repair', 'GET', '/notifications')).body.some((n) => n.title.includes('collected by courier')), 'partner told the courier has it');
     assert.equal((await call('alice', 'POST', `/requests/${req.id}/cancel`)).status, 409, 'cannot cancel once collected');
     const before = await points('alice');
     assert.equal((await step('repair', 'completed')).status, 200);
     assert.equal((await step('repair', 'completed')).status, 409, 'no double completion');
-    assert.equal((await points('alice')) - before, req.points_awarded, 'credited exactly once');
+    const credited = db.prepare('SELECT points_awarded, verify_method, verified_by FROM requests WHERE id = ?').get(req.id);
+    assert.equal((await points('alice')) - before, credited.points_awarded, 'credited exactly once');
+    assert.equal(credited.verify_method, 'qr_pickup');
+    assert.ok(credited.verified_by, 'verifier recorded');
     const detail = (await call('alice', 'GET', `/requests/${req.id}`)).body;
     assert.deepEqual(detail.events.map((e) => e.status), ['requested', 'accepted', 'scheduled', 'in_transit', 'completed']);
   });
@@ -174,7 +180,8 @@ describe('citizen ↔ partner ↔ courier: request lifecycle', () => {
     const r = (await call('alice', 'POST', '/requests', { item_id: it.id, action: 'repair', partner_id: p.id, mode: 'dropoff' })).body;
     await call('repair', 'POST', `/partner/requests/${r.id}/status`, { status: 'accepted' });
     assert.equal((await call('repair', 'POST', `/partner/requests/${r.id}/status`, { status: 'in_transit' })).status, 409);
-    assert.equal((await call('repair', 'POST', `/partner/requests/${r.id}/status`, { status: 'completed' })).status, 200);
+    assert.equal((await call('repair', 'POST', `/partner/requests/${r.id}/status`, { status: 'completed' })).status, 422, 'no points without the pass');
+    assert.equal((await call('repair', 'POST', `/partner/requests/${r.id}/status`, { status: 'completed', code: r.handover_code })).status, 200);
   });
 
   test('a partner at full capacity is protected', async () => {
@@ -187,26 +194,35 @@ describe('citizen ↔ partner ↔ courier: request lifecycle', () => {
     await call('repair', 'PATCH', '/partner/settings', { capacity: 25 });
   });
 
-  test('hazardous items can only be recycled, never sold', async () => {
-    const it = (await newItem('alice', { title: 'AA batteries', category: 'batteries', condition: 'scrap', hazardous: true })).body;
-    assert.deepEqual(it.recommendation.options.map((o) => o.action), ['recycle']);
-    assert.equal((await call('alice', 'POST', '/listings', { item_id: it.id, kind: 'sale', price_eur: 5 })).status, 400);
+  test('everyday recyclables skip the photo flow and get a drop-off pass instead', async () => {
+    const r = await newItem('alice', { title: 'AA batteries', category: 'batteries', condition: 'scrap', hazardous: true });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /drop-off pass/);
   });
 
-  test('courier pickup is only offered where a courier covers the area', async () => {
-    await register('dora', 'Kos');
-    const it = (await newItem('dora', { title: 'Old lamp', category: 'furniture', condition: 'good' })).body;
-    assert.equal(it.recommendation.pickup_available, false);
-    const opt = it.recommendation.options.find((o) => o.channel === 'partner');
-    assert.equal((await call('dora', 'POST', '/requests', { item_id: it.id, action: opt.action, partner_id: opt.partners[0].id, mode: 'pickup' })).status, 409);
-    assert.equal((await call('dora', 'POST', '/requests', { item_id: it.id, action: opt.action, partner_id: opt.partners[0].id, mode: 'dropoff' })).status, 201);
-    const athens = (await newItem('alice', { title: 'Old radio', category: 'electronics', condition: 'broken' })).body;
-    assert.equal(athens.recommendation.pickup_available, true);
+  test('the condition comes from the citizen’s check, not the AI', async () => {
+    const it = (await newItem('alice', { title: 'Desk lamp', category: 'appliances', ai_source: 'mobilenet', condition_check: { usable: 'partly', wear: 'light', complete: 'yes' } })).body;
+    assert.equal(it.condition, 'broken');
+    assert.deepEqual(it.condition_check, { usable: 'partly', wear: 'light', complete: 'yes' });
+    assert.equal((await newItem('alice', { title: 'Desk lamp', category: 'appliances', condition_check: { usable: 'maybe' } })).status, 400);
   });
 
-  test('matching stays local in other cities', async () => {
+  test('pilot: sign-up outside the Municipality of Athens joins the waitlist', async () => {
+    const r = await register('dora', 'Kos');
+    assert.equal(r.status, 403);
+    assert.equal(r.body.waitlisted, true);
+    assert.ok(db.prepare("SELECT 1 FROM waitlist WHERE city = 'Kos'").get());
+    assert.equal((await register('erin', 'Kallithea')).status, 403, 'a neighbouring municipality is not in the pilot');
+    const meta = (await call(null, 'GET', '/meta')).body;
+    assert.ok(meta.places.every((p) => p.city === 'Athens'));
+    assert.ok(meta.pilot.expansion.includes('Thessaloniki'));
+    assert.equal((await call('alice', 'PATCH', '/me', { place: 'Patras' })).status, 400);
+  });
+
+  test('matching stays inside the pilot', async () => {
     const it = (await newItem('carol', { title: 'Old bike', category: 'bikes_sports', condition: 'broken' })).body;
-    for (const o of it.recommendation.options) for (const p of o.partners) assert.ok(p.city === 'Thessaloniki' || p.far, `${p.name} in ${p.city}`);
+    assert.equal(it.recommendation.pickup_available, true);
+    for (const o of it.recommendation.options) for (const p of o.partners) assert.equal(p.city, 'Athens', p.name);
   });
 });
 
@@ -234,13 +250,29 @@ describe('marketplace: seller ↔ buyers', () => {
     const notes = (await call('bob', 'GET', '/notifications')).body;
     assert.ok(notes.some((n) => n.title.includes('Reservation cancelled')), 'buyer told about withdrawal');
     listing = (await call('alice', 'POST', '/listings', { item_id: it.id, kind: 'sale', price_eur: 18 })).body;
-    assert.equal((await call('bob', 'POST', `/listings/${listing.id}/reserve`)).status, 200);
+    const reserved = await call('bob', 'POST', `/listings/${listing.id}/reserve`);
+    assert.equal(reserved.status, 200);
+    assert.match(reserved.body.handover_code, /^[A-HJ-NP-Z2-9]{6}$/);
+    assert.equal((await call('bob', 'GET', `/listings/${listing.id}`)).body.handover_code, reserved.body.handover_code, 'the buyer sees their code');
+    assert.equal((await call('alice', 'GET', `/listings/${listing.id}`)).body.handover_code, undefined, 'the seller does not');
     const [sa, sb] = [await points('alice'), await points('bob')];
-    const done = await call('alice', 'POST', `/listings/${listing.id}/complete`);
+    assert.equal((await call('alice', 'POST', `/listings/${listing.id}/complete`)).status, 422, 'no sale without the buyer’s code');
+    const done = await call('alice', 'POST', `/listings/${listing.id}/complete`, { code: reserved.body.handover_code });
     assert.equal(done.status, 200);
     assert.equal((await points('alice')) - sa, done.body.points);
     assert.equal((await points('bob')) - sb, 15);
     assert.equal((await call('alice', 'POST', `/listings/${listing.id}/complete`)).status, 409);
+  });
+  test('anti-gaming: the same pair trading again within 30 days earns nothing', async () => {
+    const it = (await newItem('alice', { title: 'Picture frame', category: 'furniture', condition: 'good' })).body;
+    const l = (await call('alice', 'POST', '/listings', { item_id: it.id, kind: 'sale', price_eur: 5 })).body;
+    const code = (await call('bob', 'POST', `/listings/${l.id}/reserve`)).body.handover_code;
+    const [sa, sb] = [await points('alice'), await points('bob')];
+    const done = await call('alice', 'POST', `/listings/${l.id}/complete`, { code });
+    assert.equal(done.status, 200);
+    assert.equal(done.body.repeat_pair, true);
+    assert.equal((await points('alice')) - sa, 0);
+    assert.equal((await points('bob')) - sb, 0);
   });
   test('free and swap listings carry no price', async () => {
     const it = (await newItem('alice', { title: 'Board game', category: 'toys', condition: 'good' })).body;
@@ -281,9 +313,9 @@ describe('rewards, notifications, operator', () => {
   });
   test('operator sees the story in KPIs and the audit trail', async () => {
     const ov = (await call('admin', 'GET', '/admin/overview')).body;
-    assert.ok(ov.stats.partners > 100 && ov.alerts.length > 0 && ov.health.length >= 6);
+    assert.ok(ov.stats.partners >= 10 && ov.alerts.length > 0 && ov.health.length >= 6);
     const audit = (await call('admin', 'GET', '/admin/audit?limit=200')).body.map((a) => a.action);
-    for (const a of ['request.create', 'request.accepted', 'request.completed', 'request.rejected', 'listing.reserve', 'listing.cancel_reservation', 'listing.withdraw', 'listing.complete']) assert.ok(audit.includes(a), a);
+    for (const a of ['reward.verified', 'pass.bad_code', 'auth.waitlist', 'request.create', 'request.accepted', 'request.completed', 'request.rejected', 'listing.reserve', 'listing.cancel_reservation', 'listing.withdraw', 'listing.complete']) assert.ok(audit.includes(a), a);
     const users = (await call('admin', 'GET', '/admin/users')).body;
     assert.ok(users.every((u) => !('email' in u)), 'operators never see contact details');
   });

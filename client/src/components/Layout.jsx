@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, CodeXml, Gauge, House, LogOut, Map, Package, ScanLine, Shield, ShoppingBag, Sprout, Building2 } from 'lucide-react';
+import { Bell, CodeXml, Gauge, House, LogOut, Map, Package, Recycle, ScanLine, Shield, ShoppingBag, Sprout, Building2 } from 'lucide-react';
 import { useApp } from '../lib/store.jsx';
 import { api } from '../lib/api.js';
 import { timeAgo } from '../lib/util.js';
@@ -11,13 +11,14 @@ const NAV = {
   citizen: [
     { to: '/home', label: 'Today', icon: House },
     { to: '/scan', label: 'Scan', icon: ScanLine },
+    { to: '/recycle', label: 'Recycle', icon: Recycle },
     { to: '/requests', label: 'My items', short: 'Items', icon: Package },
     { to: '/marketplace', label: 'Market', icon: ShoppingBag },
     { to: '/map', label: 'Map', icon: Map },
     { to: '/impact', label: 'Impact', icon: Sprout },
   ],
   partner: [
-    { to: '/partner', label: 'Inbox', icon: Building2 },
+    { to: '/partner', label: 'Partner portal', short: 'Portal', icon: Building2 },
     { to: '/map', label: 'Network', icon: Map },
     { to: '/developers', label: 'API', icon: CodeXml },
   ],
@@ -29,7 +30,7 @@ const NAV = {
   ],
 };
 const MOBILE = {
-  citizen: [NAV.citizen[0], NAV.citizen[3], 'scan', NAV.citizen[2], NAV.citizen[5]],
+  citizen: [NAV.citizen[0], NAV.citizen[2], 'scan', NAV.citizen[3], NAV.citizen[4]],
   partner: [NAV.partner[0], NAV.partner[1], NAV.partner[2], { to: '/privacy', label: 'Account', icon: Shield }],
   admin: [NAV.admin[0], NAV.admin[1], NAV.admin[3], { to: '/privacy', label: 'Account', icon: Shield }],
 };

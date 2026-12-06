@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import { json } from '../db.js';
 import { publish } from './events.js';
-import { levelFor } from './catalog.js';
+import { levelFor, RULES } from './catalog.js';
 
 export function audit(db, req, action, entity, entityId, meta) {
   const actor = req?.user;
@@ -44,6 +44,22 @@ export function credit(db, userId, delta, reason, { ref = null, co2 = 0, kg = 0,
     notify(db, userId, { kind: 'level', title: `Level up: ${lvAfter.name}!`, body: `You reached ${lvAfter.name}. Keep giving items a second life.`, link: '/impact' });
   }
   return after;
+}
+
+/** Points already earned today from verified actions (welcome bonus and redemptions excluded). */
+export function pointsToday(db, userId) {
+  return Number(db.prepare("SELECT COALESCE(SUM(delta),0) p FROM points_ledger WHERE user_id = ? AND delta > 0 AND action IS NOT NULL AND date(at) = date('now')").get(userId).p);
+}
+
+/**
+ * Credit points for a VERIFIED action, applying the daily cap. Impact (CO2e, kg) is always
+ * recorded in full; only the points are capped. Returns the points actually awarded.
+ */
+export function awardVerified(db, userId, points, reason, { ref, co2 = 0, kg = 0, action }) {
+  const room = Math.max(0, RULES.dailyPointsCap - pointsToday(db, userId));
+  const awarded = Math.min(points, room);
+  credit(db, userId, awarded, awarded < points ? `${reason} (daily points cap reached)` : reason, { ref, co2, kg, action });
+  return awarded;
 }
 
 /** Open (non-terminal) requests per partner = current load. */

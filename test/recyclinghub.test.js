@@ -121,15 +121,16 @@ describe('HTTP journey: scan → request → partner completes → points', () =
     assert.equal((await call('partner', 'POST', `/partner/requests/${req.body.id}/status`, { status: 'in_transit' })).status, 409);
 
     for (const status of ['accepted', 'scheduled', 'in_transit', 'completed']) {
-      const r = await call('partner', 'POST', `/partner/requests/${req.body.id}/status`, { status });
+      const r = await call('partner', 'POST', `/partner/requests/${req.body.id}/status`, { status, code: status === 'in_transit' ? req.body.handover_code : undefined });
       assert.equal(r.status, 200, `${status}: ${JSON.stringify(r.body)}`);
     }
     // cannot complete twice
     assert.equal((await call('partner', 'POST', `/partner/requests/${req.body.id}/status`, { status: 'completed' })).status, 409);
 
     const after = (await call('citizen', 'GET', '/me/impact')).body.points;
-    assert.equal(after - before, req.body.points_awarded);
     const detail = await call('citizen', 'GET', `/requests/${req.body.id}`);
+    assert.equal(after - before, detail.body.points_awarded);
+    assert.equal(detail.body.handover_code, req.body.handover_code, 'the owner can show their pass again');
     assert.deepEqual(detail.body.events.map((e) => e.status), ['requested', 'accepted', 'scheduled', 'in_transit', 'completed']);
   });
 
@@ -147,7 +148,8 @@ describe('HTTP journey: scan → request → partner completes → points', () =
     assert.equal(res.status, 200);
     assert.ok(res.body.payment_ref.startsWith('PAY-DEMO'));
     assert.equal((await call('buyer', 'POST', `/listings/${listing.body.id}/reserve`, {})).status, 409);
-    const done = await call(seller, 'POST', `/listings/${listing.body.id}/complete`, {});
+    assert.equal((await call(seller, 'POST', `/listings/${listing.body.id}/complete`, {})).status, 422);
+    const done = await call(seller, 'POST', `/listings/${listing.body.id}/complete`, { code: res.body.handover_code });
     assert.equal(done.status, 200);
     assert.ok(done.body.points > 0);
   });

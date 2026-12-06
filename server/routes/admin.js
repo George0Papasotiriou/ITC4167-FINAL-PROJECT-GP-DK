@@ -53,7 +53,7 @@ export function integrationHealth(db) {
   const osm = osmStatus();
   return [
     { name: 'Core database (SQLite)', status: dbOk ? 'operational' : 'down', detail: 'Users, items, requests, ledger' },
-    { name: 'AI vision (Claude)', status: aiEnabled() ? 'operational' : 'fallback', detail: aiEnabled() ? `Model ${aiModel()}` : 'No API key: in-browser MobileNet in use' },
+    { name: 'AI vision (Gemini, Claude fallback)', status: aiEnabled() ? 'operational' : 'fallback', detail: aiEnabled() ? aiModel() : 'No API key: in-browser MobileNet in use' },
     { name: 'Edge AI (TensorFlow.js MobileNet)', status: 'operational', detail: 'Runs on the user device, no data leaves the phone' },
     { name: 'Open data: OpenStreetMap / Overpass', status: osm.error && !osm.cached ? 'degraded' : 'operational', detail: osm.cached ? `${osm.count} recycling points cached` : osm.error || 'Fetched on first map view' },
     { name: 'Real-time events (SSE)', status: 'operational', detail: `${connectionCount()} live connections` },

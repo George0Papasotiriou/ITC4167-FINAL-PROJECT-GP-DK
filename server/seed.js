@@ -6,14 +6,18 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { tx } from './db.js';
-import { CATEGORIES, co2For, pointsFor } from './lib/catalog.js';
+import { CATEGORIES, RECYCLABLES, co2For, handoverCode, pointsFor, recyclingPoints } from './lib/catalog.js';
 import { recommend } from './lib/engine.js';
 import { hydratePartner } from './lib/services.js';
 import { rankPartners } from './lib/geo.js';
-import { PLACES, placeByName } from '../shared/places.js';
+import { PILOT_PLACES, placeByName } from '../shared/places.js';
 import { PARTNER_PHOTOS, photoFor } from '../shared/photos.js';
 
-export const DISTRICTS = PLACES.filter((p) => p.city === 'Athens');
+// Pilot scope: the whole demo ecosystem lives in the Municipality of Athens.
+export const DISTRICTS = PILOT_PLACES;
+/** Bump when the demo data model changes: an older database is wiped and re-seeded on boot. */
+export const SEED_VERSION = 'athens-pilot-2';
+const TABLES = ['redemptions', 'rewards', 'notifications', 'points_ledger', 'request_events', 'requests', 'listings', 'items', 'audit_log', 'waitlist', 'users', 'partners'];
 
 const ALL_RECYCLABLE = Object.keys(CATEGORIES);
 
@@ -28,7 +32,7 @@ const PARTNERS = [
   { name: 'Heart of Athens Charity', type: 'charity', district: 'Plaka', lat: 37.9728, lng: 23.7296, accepts: ['clothing', 'toys', 'books_media', 'kitchenware', 'furniture', 'appliances', 'electronics'], capacity: 35, rating: 4.8, hours: 'Mon–Sat 09:00–17:00', description: 'Supports families in need across Attica with household essentials.' },
   { name: "Little Steps Children's Aid", type: 'charity', district: 'Kolonaki', lat: 37.9792, lng: 23.7448, accepts: ['toys', 'clothing', 'books_media'], capacity: 20, rating: 4.9, hours: 'Mon–Fri 10:00–16:00', description: 'Toys, books and clothes for children in shelters and foster care.' },
   { name: 'Second Story Thrift', type: 'second_hand', district: 'Psyrri', lat: 37.9783, lng: 23.7238, accepts: ['furniture', 'clothing', 'books_media', 'kitchenware', 'electronics', 'bikes_sports', 'toys'], capacity: 30, rating: 4.5, hours: 'Daily 10:00–20:00', description: 'Curated second-hand store: buys quality items and accepts donations.' },
-  { name: 'Loop Furniture Exchange', type: 'second_hand', district: 'Kallithea', lat: 37.9552, lng: 23.7025, accepts: ['furniture', 'appliances'], capacity: 20, rating: 4.3, hours: 'Mon–Sat 09:00–18:00', description: 'Refurbishes and resells furniture and large appliances.' },
+  { name: 'Loop Furniture Exchange', type: 'second_hand', district: 'Koukaki', lat: 37.9628, lng: 23.7212, accepts: ['furniture', 'appliances'], capacity: 20, rating: 4.3, hours: 'Mon–Sat 09:00–18:00', description: 'Refurbishes and resells furniture and large appliances.' },
   { name: 'GreenWheels Collections', type: 'courier', district: 'Psyrri', lat: 37.9842, lng: 23.7282, accepts: ALL_RECYCLABLE, capacity: 80, rating: 4.6, hours: 'Daily 08:00–22:00', description: 'Electric-van doorstep collections across central Athens.' },
   { name: 'EcoCargo Bikes', type: 'courier', district: 'Pangrati', lat: 37.9702, lng: 23.7402, accepts: ['clothing', 'books_media', 'toys', 'electronics', 'kitchenware', 'plastic', 'glass', 'metal', 'paper', 'batteries'], capacity: 40, rating: 4.8, hours: 'Mon–Sat 08:00–20:00', description: 'Zero-emission cargo-bike pickups for small items.' },
 ];
@@ -94,8 +98,14 @@ function rng(seed) {
 }
 
 export function seedIfEmpty(db) {
-  const has = db.prepare('SELECT COUNT(*) c FROM partners').get().c;
-  if (Number(has) > 0) return false;
+  const has = Number(db.prepare('SELECT COUNT(*) c FROM partners').get().c);
+  const version = db.prepare("SELECT value FROM meta WHERE key = 'seed_version'").get()?.value;
+  if (has > 0 && version === SEED_VERSION) return false;
+  if (has > 0) {
+    // Demo data from an older model (e.g. the Greece-wide prototype): start the pilot fresh.
+    console.log(`[seed] data version ${version || 'none'} → ${SEED_VERSION}: re-seeding the Athens pilot`);
+    tx(db, () => { for (const t of TABLES) db.prepare(`DELETE FROM ${t}`).run(); db.prepare("DELETE FROM sqlite_sequence").run(); });
+  }
   const rand = rng(20261209);
   const pick = (arr) => arr[Math.floor(rand() * arr.length)];
   const weighted = (w) => { const tot = Object.values(w).reduce((a, b) => a + b, 0); let x = rand() * tot; for (const [k, v] of Object.entries(w)) { if ((x -= v) <= 0) return k; } return Object.keys(w)[0]; };
@@ -109,7 +119,7 @@ export function seedIfEmpty(db) {
     const insP = db.prepare('INSERT INTO partners (name, type, description, district, address, lat, lng, accepts, hours, phone, rating, capacity, is_demo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)');
     PARTNERS.forEach((p, i) => insP.run(p.name, p.type, p.description, p.district, `${10 + i * 7} Demo Street, ${p.district}, Athens`, p.lat, p.lng, JSON.stringify(p.accepts), p.hours, `+30 210 000 ${String(1000 + i * 37).slice(0, 4)}`, p.rating, p.capacity));
     let n = 0;
-    for (const place of PLACES.filter((p) => p.tier > 0)) {
+    for (const place of []) { // pilot: no partners outside the Municipality of Athens yet
       TIER_TYPES[place.tier].forEach((type, k) => {
         const types = place.tier === 1 && k === 1 && n % 2 ? 'repair_shop' : type;
         const names = NAMES[types];
@@ -144,16 +154,15 @@ export function seedIfEmpty(db) {
     partnerRows.forEach((p) => { if (!['Athens Central Recycling Centre', 'ReFix Repair Café'].includes(p.name)) insU.run(`${p.name} Team`, `team${p.id}@partners.recyclinghub.app`, randomPass(), 'partner', p.id, p.district, null, null, 200, 0, 0, 0, ts(90)); });
 
     const citizens = [demo];
-    const others = PLACES.filter((p) => p.tier > 0).flatMap((p) => Array(p.tier).fill(p));
     for (let i = 0; i < 64; i++) {
-      const d = rand() < 0.5 ? pick(DISTRICTS) : pick(others);
+      const d = pick(DISTRICTS);
       const name = `${FIRST[i % FIRST.length]} ${pick(LAST)}`;
       citizens.push(Number(insU.run(name, `citizen${i}@example.test`, randomPass(), 'citizen', null, d.name, d.lat + jitter(), d.lng + jitter(), Math.floor(rand() * 360), rand() > 0.3 ? 1 : 0, rand() > 0.4 ? 1 : 0, 0, ts(60 + Math.floor(rand() * 30))).lastInsertRowid));
     }
     const userRow = db.prepare('SELECT * FROM users WHERE id = ?');
 
     const insI = db.prepare(`INSERT INTO items (user_id, title, category, material, condition, est_weight_kg, est_value_eur, repairable, hazardous, ai_source, ai_confidence, recommendation, chosen_action, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-    const insR = db.prepare('INSERT INTO requests (code, item_id, user_id, partner_id, courier_id, action, mode, slot, status, points_awarded, co2_kg, created_at, updated_at, completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    const insR = db.prepare('INSERT INTO requests (code, item_id, user_id, partner_id, courier_id, action, mode, slot, status, points_awarded, co2_kg, created_at, updated_at, completed_at, handover_code, materials, expires_at, verified_at, verified_by, verified_kg, verify_method) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     const insE = db.prepare('INSERT INTO request_events (request_id, status, note, actor, at) VALUES (?,?,?,?,?)');
     const insL = db.prepare('INSERT INTO points_ledger (user_id, delta, reason, ref, co2_kg, kg_diverted, action, at) VALUES (?,?,?,?,?,?,?,?)');
     const couriers = partnerRows.filter((p) => p.type === 'courier');
@@ -168,20 +177,24 @@ export function seedIfEmpty(db) {
       const condition = opts.condition || (['plastic', 'glass', 'metal', 'paper', 'batteries'].includes(category) ? 'scrap' : weighted(COND_WEIGHTS));
       const kg = Math.round(cat.weight * (0.6 + rand() * 0.8) * 100) / 100;
       const value = condition === 'scrap' ? 0 : Math.round(cat.value * ({ new: 1.2, good: 0.9, fair: 0.5, broken: 0.2 }[condition] || 0) * (0.6 + rand() * 0.8));
-      const title = opts.title || pick(TITLES[category]);
+      const title = opts.title || (RECYCLABLES.includes(category) ? `Recycling: ${cat.label}` : pick(TITLES[category]));
       const created = ts(daysAgo, 8 + Math.floor(rand() * 12), Math.floor(rand() * 59));
       const item = { title, category, condition, est_weight_kg: kg, est_value_eur: value, repairable: cat.repairability >= 0.5, hazardous: cat.hazardous };
       const u = userRow.get(userId);
       const live = partnerRows.map((p) => ({ ...p, load: loads.get(p.id) || 0 }));
       const rec = recommend(item, { partners: live, origin: u });
-      const source = rand() > 0.35 ? 'mobilenet' : rand() > 0.5 ? 'claude' : 'manual';
+      const source = RECYCLABLES.includes(category) ? 'manual' : rand() > 0.35 ? 'mobilenet' : rand() > 0.5 ? 'claude' : 'manual';
       return { ...item, userId, created, rec, source };
     }
 
     function makeRequest(it, { action, partnerId, status, mode, fast = false }) {
       const iid = Number(insI.run(it.userId, it.title, it.category, null, it.condition, it.est_weight_kg, it.est_value_eur, it.repairable ? 1 : 0, it.hazardous ? 1 : 0, it.source, it.source === 'manual' ? null : Math.round((0.55 + rand() * 0.42) * 100) / 100, JSON.stringify(it.rec), action, status === 'completed' ? 'completed' : ['rejected', 'cancelled'].includes(status) ? 'draft' : 'in_progress', it.created).lastInsertRowid);
-      const points = pointsFor(it.category, action, it.est_weight_kg);
-      const co2 = co2For(it.category, action, it.est_weight_kg);
+      // Everyday recyclables travel on a drop-off pass and are weighed at the centre.
+      const recyclable = RECYCLABLES.includes(it.category);
+      if (recyclable) { mode = 'dropoff'; it.est_weight_kg = Math.round((0.6 + rand() * 3.4) * 10) / 10; }
+      const rp = recyclable ? recyclingPoints({ [it.category]: it.est_weight_kg }) : null;
+      const points = rp ? rp.points : pointsFor(it.category, action, it.est_weight_kg);
+      const co2 = rp ? rp.co2 : co2For(it.category, action, it.est_weight_kg);
       const near = mode === 'pickup' ? rankPartners(couriers, userRow.get(it.userId)) : [];
       const courier = near[0] && !near[0].far ? near[0].id : null;
       if (mode === 'pickup' && !courier) mode = 'dropoff'; // no courier covers this area
@@ -191,12 +204,21 @@ export function seedIfEmpty(db) {
       const completed = status === 'completed' ? addMin(created, fast ? 1 : doneAfter) : null;
       const updated = completed || addMin(created, status === 'requested' ? 0 : 90);
       const code = `RH-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-      const rid = Number(insR.run(code, iid, it.userId, partnerId, courier, action, mode, mode === 'pickup' ? 'Tomorrow 10:00–12:00' : null, status, points, co2, created, updated, completed).lastInsertRowid);
       const pname = partnerRows.find((p) => p.id === partnerId).name;
-      insE.run(rid, 'requested', mode === 'pickup' ? 'Pickup requested' : 'Drop-off requested', 'citizen', created);
+      const cname = courier ? partnerRows.find((p) => p.id === courier).name : null;
+      const weighed = recyclable || action === 'recycle';
+      const method = recyclable || (weighed && mode === 'dropoff') ? 'qr_weighed' : mode === 'pickup' ? 'qr_pickup' : 'qr_dropoff';
+      const collected = mode === 'pickup' && ['in_transit', 'completed'].includes(status);
+      const verifiedAt = completed ? (collected ? addMin(created, 90) : completed) : collected ? addMin(created, 90) : null;
+      const expires = mode === 'dropoff' ? fmt(new Date(created.replace(' ', 'T') + 'Z').getTime() + 14 * 864e5) : null; // not clamped to now
+      const rid = Number(insR.run(code, iid, it.userId, partnerId, courier, action, mode, mode === 'pickup' ? 'Tomorrow 10:00–12:00' : null, status, status === 'completed' ? points : recyclable ? 0 : points, status === 'completed' || !recyclable ? co2 : 0, created, updated, completed,
+        handoverCode(crypto.randomBytes), recyclable ? JSON.stringify([it.category]) : null, expires, verifiedAt, verifiedAt ? (collected ? cname : pname) : null, completed ? it.est_weight_kg : null, verifiedAt ? (collected ? 'qr_pickup' : method) : null).lastInsertRowid);
+      if (recyclable) db.prepare('UPDATE items SET est_weight_kg = ? WHERE id = ?').run(status === 'completed' ? it.est_weight_kg : 0, iid);
+      insE.run(rid, 'requested', recyclable ? 'Recycling drop-off pass issued' : mode === 'pickup' ? 'Pickup requested' : 'Drop-off requested', 'citizen', created);
+      const verifyNote = recyclable ? `Weighed: ${CATEGORIES[it.category].label.toLowerCase()} ${it.est_weight_kg} kg` : weighed ? `Verified (QR weighed, ${it.est_weight_kg} kg)` : `Verified (${mode === 'pickup' ? 'QR pickup' : 'QR dropoff'}, ${it.est_weight_kg} kg)`;
       const chain = { requested: [], accepted: ['accepted'], scheduled: ['accepted', 'scheduled'], in_transit: ['accepted', 'scheduled', 'in_transit'], completed: mode === 'pickup' ? ['accepted', 'scheduled', 'in_transit', 'completed'] : ['accepted', 'completed'], rejected: ['rejected'], cancelled: ['cancelled'] }[status];
-      chain.forEach((s, k) => insE.run(rid, s, s === 'rejected' ? 'Category temporarily not accepted' : null, s === 'cancelled' ? 'citizen' : pname, addMin(created, s === 'completed' ? (completed ? (new Date(completed.replace(' ', 'T') + 'Z') - new Date(created.replace(' ', 'T') + 'Z')) / 60e3 : 60) : 30 * (k + 1))));
-      if (status === 'completed') insL.run(it.userId, points, `${action[0].toUpperCase() + action.slice(1)}: ${it.title}`, code, co2, it.est_weight_kg, action, completed);
+      chain.forEach((s, k) => insE.run(rid, s, s === 'rejected' ? 'Category temporarily not accepted' : s === 'completed' ? verifyNote : s === 'in_transit' ? 'Collected: QR pass scanned at the door' : null, s === 'cancelled' ? 'citizen' : s === 'in_transit' && cname ? cname : pname, addMin(created, s === 'completed' ? (completed ? (new Date(completed.replace(' ', 'T') + 'Z') - new Date(created.replace(' ', 'T') + 'Z')) / 60e3 : 60) : 30 * (k + 1))));
+      if (status === 'completed') insL.run(it.userId, points, recyclable ? `Recycled ${it.est_weight_kg} kg at ${pname}` : `${action[0].toUpperCase() + action.slice(1)}: ${it.title}`, code, co2, it.est_weight_kg, action, completed);
       if (['requested', 'accepted', 'scheduled', 'in_transit'].includes(status)) loads.set(partnerId, (loads.get(partnerId) || 0) + 1);
       return rid;
     }
@@ -223,13 +245,13 @@ export function seedIfEmpty(db) {
     const story = [
       { d: 40, category: 'clothing', condition: 'good', title: 'Wool winter coat', action: 'donate', partner: 'Heart of Athens Charity' },
       { d: 34, category: 'electronics', condition: 'broken', title: 'Bluetooth speaker (no sound)', action: 'repair', partner: 'ReFix Repair Café' },
-      { d: 27, category: 'plastic', condition: 'scrap', title: 'PET water bottles (bag of 30)', action: 'recycle', partner: 'Athens Central Recycling Centre' },
+      { d: 27, category: 'plastic', condition: 'scrap', title: 'Recycling: Plastic packaging', action: 'recycle', partner: 'Athens Central Recycling Centre' },
       { d: 22, category: 'toys', condition: 'good', title: 'LEGO Classic box', action: 'donate', partner: "Little Steps Children's Aid" },
-      { d: 18, category: 'paper', condition: 'scrap', title: 'Moving boxes (cardboard)', action: 'recycle', partner: 'Kypseli Eco-Point' },
+      { d: 18, category: 'paper', condition: 'scrap', title: 'Recycling: Paper & cardboard', action: 'recycle', partner: 'Kypseli Eco-Point' },
       { d: 13, category: 'bikes_sports', condition: 'broken', title: 'City bike with flat tyres', action: 'repair', partner: 'Pedal Bike Workshop' },
       { d: 9, category: 'books_media', condition: 'good', title: 'Box of novels', action: 'donate', partner: 'Heart of Athens Charity' },
-      { d: 5, category: 'metal', condition: 'scrap', title: 'Aluminium cans', action: 'recycle', partner: 'Athens Central Recycling Centre' },
-      { d: 2, category: 'batteries', condition: 'scrap', title: 'Used AA batteries', action: 'recycle', partner: 'Athens Central Recycling Centre' },
+      { d: 5, category: 'metal', condition: 'scrap', title: 'Recycling: Metal & cans', action: 'recycle', partner: 'Athens Central Recycling Centre' },
+      { d: 2, category: 'batteries', condition: 'scrap', title: 'Recycling: Batteries', action: 'recycle', partner: 'Athens Central Recycling Centre' },
     ];
     for (const s of story) {
       const it = makeItem(demo, s.d, s);
@@ -239,6 +261,9 @@ export function seedIfEmpty(db) {
     makeRequest(openIt, { action: 'repair', partnerId: pid('ReFix Repair Café'), status: 'accepted', mode: 'pickup' });
     const recIt = makeItem(demo, 0, { category: 'electronics', condition: 'scrap', title: 'Old router & cables' });
     makeRequest(recIt, { action: 'recycle', partnerId: pid('Athens Central Recycling Centre'), status: 'requested', mode: 'dropoff' });
+    const passIt = makeItem(demo, 0, { category: 'glass', condition: 'scrap', title: 'Recycling: Glass, Plastic packaging' });
+    const passId = makeRequest(passIt, { action: 'recycle', partnerId: pid('Athens Central Recycling Centre'), status: 'requested', mode: 'dropoff' });
+    db.prepare('UPDATE requests SET materials = ? WHERE id = ?').run(JSON.stringify(['glass', 'plastic']), passId);
 
     /* one suspiciously fast completion to demonstrate anomaly detection */
     const fastIt = makeItem(citizens[7], 2, { category: 'furniture', condition: 'good', title: 'Wooden chair' });
@@ -282,7 +307,12 @@ export function seedIfEmpty(db) {
     const own2 = makeItem(demo, 2, { category: 'electronics', condition: 'good', title: 'Sony noise-cancelling headphones' });
     const o2 = Number(insI.run(demo, own2.title, 'electronics', 'Plastic, metal', 'good', 0.3, 60, 1, 0, 'claude', 0.88, JSON.stringify(own2.rec), 'sell', 'listed', own2.created).lastInsertRowid);
     insListing.run(o2, demo, citizens[5], 'sale', 60, 'WH-1000XM3, original case included.', 'reserved', 41, own2.created);
-    db.prepare("UPDATE listings SET payment_ref = 'PAY-DEMO-7A21F0' WHERE item_id = ?").run(o2);
+    db.prepare("UPDATE listings SET payment_ref = 'PAY-DEMO-7A21F0', handover_code = ? WHERE item_id = ?").run(handoverCode(crypto.randomBytes), o2);
+    // ...and a listing the demo citizen reserved, so they can show their own hand-over code
+    const bought = makeItem(citizens[9], 2, { category: 'kitchenware', condition: 'good', title: 'Moka pot (6 cups)' });
+    const b1 = Number(insI.run(citizens[9], bought.title, 'kitchenware', 'Aluminium', 'good', 0.6, 12, 1, 0, 'mobilenet', 0.82, JSON.stringify(bought.rec), 'sell', 'listed', bought.created).lastInsertRowid);
+    insListing.run(b1, citizens[9], demo, 'sale', 12, 'Bialetti, works perfectly. Pick-up in Pangrati.', 'reserved', 17, bought.created);
+    db.prepare("UPDATE listings SET payment_ref = 'PAY-DEMO-3C90B2', handover_code = ? WHERE item_id = ?").run(handoverCode(crypto.randomBytes), b1);
 
     // a draft waiting for a decision
     const draft = makeItem(demo, 0, { category: 'clothing', condition: 'fair', title: 'Running shoes' });
@@ -299,11 +329,12 @@ export function seedIfEmpty(db) {
 
     /* notifications for the demo user */
     const insN = db.prepare('INSERT INTO notifications (user_id, kind, title, body, link, read, at) VALUES (?,?,?,?,?,?,?)');
-    insN.run(demo, 'success', 'Completed: item has a second life!', 'Used AA batteries were safely recycled. +22 points.', '/requests', 1, ts(2, 15));
-    insN.run(demo, 'request', 'Sony noise-cancelling headphones was reserved', 'Panos paid €60 (held in escrow). Confirm the hand-over when done.', '/marketplace?mine=1', 0, ts(1, 18));
+    insN.run(demo, 'success', 'Completed: item has a second life!', 'Verified by Athens Central Recycling Centre: batteries weighed and safely recycled.', '/requests', 1, ts(2, 15));
+    insN.run(demo, 'request', 'Sony noise-cancelling headphones was reserved', 'Panos paid €60 (held in escrow). At the hand-over, ask for their 6-character code to confirm it.', '/marketplace?mine=1', 0, ts(1, 18));
     insN.run(demo, 'info', 'Request accepted', 'ReFix Repair Café accepted your espresso machine. Courier pickup tomorrow.', '/requests', 0, ts(0, 9));
 
     /* audit trail */
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seed_version', ?)").run(SEED_VERSION);
     const insA = db.prepare('INSERT INTO audit_log (actor_id, actor_label, action, entity, entity_id, ip, at) VALUES (?,?,?,?,?,?,?)');
     insA.run(null, 'system', 'system.seed', 'database', null, null, ts(0, 0));
     const setPhoto = db.prepare('UPDATE items SET photo = ? WHERE id = ?');

@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useInView } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check as CheckIcon, LoaderCircle, X } from 'lucide-react';
+import QRCode from 'qrcode';
 import { photoFor, photoSrcSet, photoUrl } from '../../../shared/photos.js';
+import { CONDITION_CHECK, conditionFromCheck } from '../../../shared/condition.js';
 import { STATUS } from '../lib/util.js';
 import { useApp } from '../lib/store.jsx';
 
@@ -121,6 +123,43 @@ export function Button({ children, variant = 'ink', size, block, loading, icon: 
 export function LinkButton({ to, children, variant = 'ink', size, icon: I, arrow, className = '' }) {
   return <Link to={to} className={`btn ${variant} ${size || ''} ${className}`}>{I && <I size={17} />}{children}{arrow && <ArrowRight size={17} className="arrow" />}</Link>;
 }
+
+/* ---------- verified hand-overs ---------- */
+/** The citizen's single-use pass: a QR the partner scans, with the same 6-character code to type if scanning fails. */
+export function PassQR({ code, size = 200, caption }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => { if (code) QRCode.toDataURL(`RH:${code}`, { margin: 1, width: size * 2, color: { dark: '#15140F', light: '#FFFFFF' } }).then(setSrc).catch(() => setSrc(null)); }, [code, size]);
+  if (!code) return null;
+  return (
+    <div className="stack" style={{ alignItems: 'center', gap: 10 }}>
+      <div style={{ width: size, height: size, borderRadius: 14, background: '#fff', boxShadow: '0 0 0 1px var(--line)', display: 'grid', placeItems: 'center', overflow: 'hidden' }}>
+        {src ? <img src={src} alt={`QR pass ${code}`} style={{ width: size - 12, height: size - 12 }} /> : <div className="skel" style={{ width: size - 24, height: size - 24 }} />}
+      </div>
+      <div className="mono-n" style={{ fontSize: 26, letterSpacing: '0.28em', fontWeight: 600 }} aria-label="Hand-over code">{code}</div>
+      {caption && <p className="tiny faint" style={{ textAlign: 'center', maxWidth: 260 }}>{caption}</p>}
+    </div>
+  );
+}
+
+/** Three quick questions; the answers, not the AI, set the item's condition. */
+export function ConditionCheck({ value = {}, onChange, hint, conditions }) {
+  const derived = conditionFromCheck(value);
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      {Object.entries(CONDITION_CHECK).map(([k, q]) => (
+        <div key={k} className="field">
+          <label>{q.label}</label>
+          <Pills id={`cc-${k}`} value={value[k]} onChange={(v) => onChange({ ...value, [k]: v })} options={Object.entries(q.options).map(([o, label]) => ({ value: o, label }))} />
+        </div>
+      ))}
+      <div className="row wr" style={{ gap: 8 }}>
+        <span className={`tag ${derived ? 'leaf' : ''}`}>{derived ? `Condition: ${conditions?.[derived]?.label || derived}` : 'Answer all three to set the condition'}</span>
+        {hint && <span className="tag">AI guess: {conditions?.[hint]?.label || hint}</span>}
+      </div>
+    </div>
+  );
+}
+export { conditionFromCheck };
 
 /* ---------- small things ---------- */
 const TONE = { amber: 'sun', blue: 'sky', violet: 'plum', cyan: 'sky', green: 'leaf', red: 'red', '': '' };

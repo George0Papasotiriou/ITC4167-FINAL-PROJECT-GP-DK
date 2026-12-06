@@ -81,3 +81,50 @@ export function pointsFor(category, action, kg) {
   const bonus = Math.round(co2For(category, action, kg) * 2);
   return Math.min(500, base + bonus);
 }
+
+/* ------------------------------------------------------------------------------------------
+ * Two streams (pilot design, revised after supervisor feedback):
+ *  - ITEMS: bulky or higher-value goods where repair / sell / donate / recycle is a real choice.
+ *    These get AI photo recognition PLUS a short condition check answered by the user,
+ *    because a photo cannot reliably show whether something works.
+ *  - RECYCLABLES: everyday low-value materials (bottles, cans, cardboard, glass, batteries).
+ *    No photo at all: the citizen gets a drop-off pass and the recycling centre weighs the load.
+ * ---------------------------------------------------------------------------------------- */
+export const RECYCLABLES = ['plastic', 'glass', 'metal', 'paper', 'batteries'];
+export const SCAN_CATEGORIES = Object.keys(CATEGORIES).filter((k) => !RECYCLABLES.includes(k));
+export const isRecyclable = (category) => RECYCLABLES.includes(category);
+
+export { CONDITION_CHECK, conditionFromCheck } from '../../shared/condition.js';
+
+/* ------------------------------------------------------------------------------------------
+ * Verified rewards and anti-gaming rules. Points are only ever written at a verification event:
+ *  - drop-off / pickup: the partner scans the citizen's QR pass (or types its 6-character code);
+ *  - recycling: the centre records the weight it actually received, and points follow that weight;
+ *  - marketplace: the seller enters the buyer's hand-over code at the hand-over;
+ *  - donation / repair: the charity or repair shop confirms receipt.
+ * ---------------------------------------------------------------------------------------- */
+export const RULES = {
+  dailyPointsCap: 300,          // per citizen per day; verified actions above it still count for impact, not points
+  passValidDays: 14,            // a drop-off pass expires
+  maxRecyclableKg: { plastic: 25, glass: 40, metal: 25, paper: 40, batteries: 5 }, // per material per visit
+  maxItemWeightFactor: 4,       // recorded weight may not exceed 4x the category's typical weight
+  minItemWeightFactor: 0.05,
+  marketplacePairDays: 30,      // the same buyer-seller pair earns marketplace points once per 30 days
+  buyerPoints: 15,
+};
+
+/** Unambiguous 6-character code (no 0/O/1/I) for QR passes and hand-overs. */
+export function handoverCode(randomBytes) {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return [...randomBytes(6)].map((b) => A[b % A.length]).join('');
+}
+
+/** Points for a recycling visit from the weights the centre recorded, per material. */
+export function recyclingPoints(weights) {
+  let co2 = 0, kg = 0;
+  for (const [m, w] of Object.entries(weights)) { co2 += co2For(m, 'recycle', w); kg += w; }
+  co2 = Math.round(co2 * 100) / 100;
+  kg = Math.round(kg * 100) / 100;
+  // 2 points per kg plus the impact bonus; bulky loads are capped so a single visit cannot dominate.
+  return { points: Math.min(150, Math.round(5 + kg * 2 + co2 * 2)), co2, kg };
+}

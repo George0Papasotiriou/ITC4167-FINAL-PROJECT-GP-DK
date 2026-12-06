@@ -9,6 +9,7 @@ import { initSmoothScroll } from './lib/fx.js';
 
 const Home = lazy(() => import('./pages/Home.jsx'));
 const Scan = lazy(() => import('./pages/Scan.jsx'));
+const Recycle = lazy(() => import('./pages/Recycle.jsx'));
 const Requests = lazy(() => import('./pages/Requests.jsx'));
 const RequestDetail = lazy(() => import('./pages/RequestDetail.jsx'));
 const Marketplace = lazy(() => import('./pages/Marketplace.jsx'));
@@ -45,7 +46,7 @@ function Role({ roles, children }) {
 }
 
 const PREFETCH = {
-  citizen: [() => import('./pages/Home.jsx'), () => import('./pages/Scan.jsx'), () => import('./pages/Requests.jsx'), () => import('./pages/RequestDetail.jsx'), () => import('./pages/Marketplace.jsx'), () => import('./pages/Impact.jsx'), () => import('./pages/MapPage.jsx'), () => import('./pages/Privacy.jsx')],
+  citizen: [() => import('./pages/Home.jsx'), () => import('./pages/Scan.jsx'), () => import('./pages/Recycle.jsx'), () => import('./pages/Requests.jsx'), () => import('./pages/RequestDetail.jsx'), () => import('./pages/Marketplace.jsx'), () => import('./pages/Impact.jsx'), () => import('./pages/MapPage.jsx'), () => import('./pages/Privacy.jsx')],
   partner: [() => import('./pages/Partner.jsx'), () => import('./pages/MapPage.jsx'), () => import('./pages/Developers.jsx'), () => import('./pages/Privacy.jsx')],
   admin: [() => import('./pages/Admin.jsx'), () => import('./pages/MapPage.jsx'), () => import('./pages/Marketplace.jsx'), () => import('./pages/Developers.jsx')],
 };
@@ -76,6 +77,7 @@ export default function App() {
         <Route element={<Protected />}>
           <Route path="/home" element={<Role roles={['citizen']}><Home /></Role>} />
           <Route path="/scan" element={<Role roles={['citizen']}><Scan /></Role>} />
+          <Route path="/recycle" element={<Role roles={['citizen']}><Recycle /></Role>} />
           <Route path="/requests" element={<Role roles={['citizen']}><Requests /></Role>} />
           <Route path="/requests/:id" element={<Role roles={['citizen']}><RequestDetail /></Role>} />
           <Route path="/marketplace" element={<Role roles={['citizen', 'admin']}><Marketplace /></Role>} />

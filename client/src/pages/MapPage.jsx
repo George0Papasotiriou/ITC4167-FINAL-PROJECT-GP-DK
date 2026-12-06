@@ -14,7 +14,7 @@ const TYPES = {
   second_hand: { label: 'Second-hand', color: '#D99A2B' },
   courier: { label: 'Courier', color: '#1F5D3E' },
 };
-const GREECE = [38.4, 23.6];
+const PILOT_CENTER = [37.978, 23.735];
 
 const dist = (a, b) => {
   const R = 6371, r = (d) => (d * Math.PI) / 180;
@@ -52,7 +52,7 @@ export default function MapPage() {
       window.L = L;
       await import('leaflet.markercluster');
       if (cancelled || !el.current) return;
-      m = L.map(el.current, { zoomControl: false, scrollWheelZoom: true, minZoom: 6 }).setView(user.lat ? [user.lat, user.lng] : GREECE, user.lat ? 13 : 7);
+      m = L.map(el.current, { zoomControl: false, scrollWheelZoom: true, minZoom: 11 }).setView(user.lat ? [user.lat, user.lng] : PILOT_CENTER, 13);
       L.control.zoom({ position: 'bottomright' }).addTo(m);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'paper-tiles', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m);
       cluster.current = L.markerClusterGroup({
@@ -133,7 +133,7 @@ export default function MapPage() {
 
   return (
     <Page>
-      <PageHead label="Partner network" title={['Someone', <em key="e">nearby.</em>]} lead={partners.length ? `${partners.length} partners in ${new Set(partners.map((p) => p.city)).size} places across Greece, with live capacity.` : 'Repair cafés, charities, thrift stores, recyclers and couriers across Greece, with live capacity.'} />
+      <PageHead label="Partner network" title={['Someone', <em key="e">nearby.</em>]} lead={partners.length ? `${partners.length} partners across the Municipality of Athens pilot, with live capacity.` : 'Repair cafés, charities, thrift stores, recyclers and couriers across Greece, with live capacity.'} />
       <div className="row wr" style={{ gap: 6, marginBottom: 14 }}>
         {Object.entries(TYPES).map(([t, s]) => (
           <button key={t} className={`tag btnlike ${types.has(t) ? 'on' : ''}`} onClick={() => toggle(t)} style={{ height: 32 }}>

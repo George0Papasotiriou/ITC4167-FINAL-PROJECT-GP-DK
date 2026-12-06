@@ -6,7 +6,7 @@ import { api } from '../lib/api.js';
 import { useApp, useLive } from '../lib/store.jsx';
 import { celebrate } from '../lib/fx.js';
 import { euro, timeAgo } from '../lib/util.js';
-import { Avatar, Button, Empty, Modal, Page, PageHead, Photo, Pills, Skeleton, Status, ease, itemSrc } from '../components/ui.jsx';
+import { Avatar, Button, Empty, Modal, Page, PageHead, PassQR, Photo, Pills, Skeleton, Status, ease, itemSrc } from '../components/ui.jsx';
 
 export default function Marketplace() {
   const { meta, user } = useApp();
@@ -89,17 +89,19 @@ function ListingModal({ id, onClose, onChanged }) {
   const [l, setL] = useState(null);
   const [stage, setStage] = useState('view');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setL(null); setStage('view'); if (id) api.get(`/listings/${id}`).then(setL).catch(() => onClose()); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [code, setCode] = useState('');
+  const [mycode, setMycode] = useState(null);
+  useEffect(() => { setL(null); setStage('view'); setCode(''); if (id) api.get(`/listings/${id}`).then(setL).catch(() => onClose()); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const reserve = async () => {
     setBusy(true);
-    try { await api.post(`/listings/${l.id}/reserve`); setStage('done'); celebrate(); onChanged(); } catch (e) { toast({ kind: 'error', title: e.message }); } finally { setBusy(false); }
+    try { const r = await api.post(`/listings/${l.id}/reserve`); setMycode(r.handover_code); setStage('done'); celebrate(); onChanged(); } catch (e) { toast({ kind: 'error', title: e.message }); } finally { setBusy(false); }
   };
   const act = async (what) => {
     setBusy(true);
     try {
-      const r = await api.post(`/listings/${l.id}/${what}`);
+      const r = await api.post(`/listings/${l.id}/${what}`, what === 'complete' ? { code } : {});
       if (what === 'cancel') toast({ title: 'Reservation cancelled', body: 'The seller was notified; any payment is refunded (demo).' });
-      if (what === 'complete') toast({ kind: 'success', title: 'Hand-over confirmed', body: `+${r.points} points · ${r.co2_kg} kg CO₂e avoided` });
+      if (what === 'complete') toast({ kind: 'success', title: 'Hand-over verified', body: r.repeat_pair ? 'Repeat trade with the same person within 30 days: no points this time.' : `+${r.points} points · ${r.co2_kg} kg CO₂e avoided` });
       onChanged(); onClose();
     } catch (e) { toast({ kind: 'error', title: e.message }); } finally { setBusy(false); }
   };
@@ -122,13 +124,22 @@ function ListingModal({ id, onClose, onChanged }) {
               {l.mine ? (
                 <div className="stack">
                   <div className="row wr"><Status status={l.status} />{l.payment_ref && <span className="tag"><Lock size={12} /> Escrow {l.payment_ref}</span>}</div>
-                  {l.status === 'reserved' && <Button block icon={Check} loading={busy} onClick={() => act('complete')}>Confirm hand-over</Button>}
+                  {l.status === 'reserved' && (
+                    <div className="stack" style={{ gap: 8 }}>
+                      <div className="field"><label htmlFor="ho-code">Buyer's hand-over code</label>
+                        <input id="ho-code" className="input mono-n" placeholder="Ask the buyer at the hand-over" value={code} maxLength={6} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} style={{ letterSpacing: '0.25em', fontSize: 18 }} />
+                      </div>
+                      <Button block icon={Check} loading={busy} disabled={code.length !== 6} onClick={() => act('complete')}>Confirm hand-over</Button>
+                      <p className="tiny faint">The code proves the buyer received it. It releases the payment and the points.</p>
+                    </div>
+                  )}
                   {['active', 'reserved'].includes(l.status) && <Button block variant="ghost" loading={busy} onClick={() => act('withdraw')}>Withdraw listing</Button>}
                 </div>
               ) : l.bought ? (
                 <div className="stack">
                   <div className="row wr"><Status status={l.status} />{l.payment_ref && <span className="tag"><Lock size={12} /> Escrow {l.payment_ref}</span>}</div>
-                  <p className="small muted">{l.status === 'reserved' ? `Reserved by you. Meet ${l.seller_name} in ${l.district}; they confirm the hand-over and you earn +15 points.` : 'Handed over. Enjoy it!'}</p>
+                  <p className="small muted">{l.status === 'reserved' ? `Reserved by you. Meet ${l.seller_name} in ${l.district} and give them this code when you receive the item. That confirms the sale and you earn +15 points.` : 'Handed over. Enjoy it!'}</p>
+                  {l.status === 'reserved' && l.handover_code && <PassQR code={l.handover_code} size={150} caption="Only show this once you have the item." />}
                   {l.status === 'reserved' && <Button block variant="ghost" loading={busy} onClick={() => act('cancel')}>Cancel reservation</Button>}
                 </div>
               ) : user.role !== 'citizen' ? <p className="small faint">Operators can view listings but not trade.</p> : l.status !== 'active' ? <span className="tag sun">Already reserved</span> : (
@@ -152,7 +163,8 @@ function ListingModal({ id, onClose, onChanged }) {
             <motion.div key="d" className="stack s2" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.6, ease }}>
               <motion.div className="stamp" style={{ color: 'var(--signal)', alignSelf: 'flex-start' }} initial={{ scale: 2, rotate: -40, opacity: 0 }} animate={{ scale: 1, rotate: -12, opacity: 1 }} transition={{ type: 'spring', stiffness: 220, damping: 13 }}><span>Reserved<b>for you</b>{new Date().getFullYear()}</span></motion.div>
               <h2 className="h2">It’s yours.</h2>
-              <p className="muted">{l.seller_name} has been notified. Arrange the pickup; you’ll earn +15 points for choosing second-hand once they confirm the hand-over.</p>
+              <p className="muted">{l.seller_name} has been notified. When you receive the item, give them this code; that confirms the sale and earns you +15 points.</p>
+              {mycode && <PassQR code={mycode} size={150} caption="Also in Marketplace → Reserved." />}
               <Button onClick={onClose}>Done</Button>
             </motion.div>
           )}

@@ -47,7 +47,7 @@ describe('2FA sign-in flow', () => {
 
   test('enrol, challenge, verify, replay, recovery', async () => {
     const email = `mfa${Date.now()}@example.test`;
-    assert.equal((await call('POST', '/auth/register', { name: 'Mfa Tester', email, password: 'longpassword', place: 'Thessaloniki', consents: { terms: true } })).status, 201);
+    assert.equal((await call('POST', '/auth/register', { name: 'Mfa Tester', email, password: 'longpassword', place: 'Kypseli', consents: { terms: true } })).status, 201);
     const setup = await call('POST', '/auth/mfa/setup');
     assert.match(setup.body.otpauth, /^otpauth:\/\/totp\/RecyclingHub/);
     assert.match(setup.body.qr, /^data:image\/png;base64,/);
@@ -79,19 +79,18 @@ describe('2FA sign-in flow', () => {
     assert.equal((await call('POST', '/auth/mfa/verify', { mfa_token: login3.body.mfa_token, code: rc })).status, 401, 'recovery code is single-use');
   });
 
-  test('partners exist across Greece and matching stays local', async () => {
+  test('the pilot network sits inside the Municipality of Athens and matching stays there', async () => {
     const partners = (await call('GET', '/map/partners', null, false)).body;
-    const cities = new Set(partners.map((p) => p.city));
-    assert.ok(partners.length > 100, `only ${partners.length} partners`);
-    assert.ok(cities.has('Thessaloniki') && cities.has('Heraklion') && cities.has('Patras'));
+    assert.ok(partners.length >= 10, `only ${partners.length} partners`);
+    assert.ok(partners.every((p) => p.city === 'Athens'), 'pilot partners only');
     assert.ok(partners.every((p) => p.photo));
     cookie = '';
-    const reg = await call('POST', '/auth/register', { name: 'Thess User', email: `th${Date.now()}@example.test`, password: 'longpassword', place: 'Thessaloniki', lat: null, lng: null, consents: { terms: true, location: true } });
-    assert.equal(reg.body.user.city, 'Thessaloniki', 'null coordinates must not be treated as 0,0');
+    const reg = await call('POST', '/auth/register', { name: 'Kypseli User', email: `ky${Date.now()}@example.test`, password: 'longpassword', place: 'Kypseli', lat: null, lng: null, consents: { terms: true, location: true } });
+    assert.equal(reg.body.user.district, 'Kypseli', 'null coordinates must not be treated as 0,0');
     const item = await call('POST', '/items', { title: 'Broken toaster', category: 'appliances', condition: 'broken', ai_source: 'manual' });
     assert.ok(item.body.photo, 'item gets a real photo');
     const repair = item.body.recommendation.options.find((o) => o.action === 'repair');
     assert.ok(repair.partners.length > 0);
-    assert.ok(repair.partners.every((p) => p.city === 'Thessaloniki'), JSON.stringify(repair.partners.map((p) => p.city)));
+    assert.ok(repair.partners.every((p) => p.city === 'Athens'), JSON.stringify(repair.partners.map((p) => p.city)));
   });
 });

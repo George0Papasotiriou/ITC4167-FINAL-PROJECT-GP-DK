@@ -21,7 +21,7 @@ export default function Admin() {
   const hmax = Math.max(...stats.hierarchy.map((h) => h.n), 1);
   return (
     <Page>
-      <PageHead label="Ecosystem operator · Greece" title={['Command', <em key="e">centre.</em>]} lead="Material flows, partner load and anomalies across the whole network, in real time." />
+      <PageHead label="Ecosystem operator · Athens pilot" title={['Command', <em key="e">centre.</em>]} lead="Material flows, partner load, verification and anti-gaming alerts across the pilot, in real time." />
       <Stagger className="stack s4">
         <motion.div variants={rise} className="ledger">
           <div><span className="label">kg CO₂e avoided</span><span className="num"><Count value={stats.co2_kg} /></span></div>

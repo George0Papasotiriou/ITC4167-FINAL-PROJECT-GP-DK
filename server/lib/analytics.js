@@ -7,7 +7,7 @@ const n = (v) => Number(v) || 0;
 /** Personal impact for one citizen. */
 export function userImpact(db, userId) {
   const points = pointsBalance(db, userId);
-  const totals = db.prepare(`SELECT COALESCE(SUM(co2_kg),0) co2, COALESCE(SUM(kg_diverted),0) kg, COUNT(CASE WHEN delta > 0 AND action IS NOT NULL THEN 1 END) actions FROM points_ledger WHERE user_id = ?`).get(userId);
+  const totals = db.prepare(`SELECT COALESCE(SUM(co2_kg),0) co2, COALESCE(SUM(kg_diverted),0) kg, COUNT(CASE WHEN delta >= 0 AND action IS NOT NULL THEN 1 END) actions FROM points_ledger WHERE user_id = ?`).get(userId);
   const byAction = db.prepare(`SELECT action, COUNT(*) n, SUM(co2_kg) co2, SUM(kg_diverted) kg FROM points_ledger WHERE user_id = ? AND action IS NOT NULL GROUP BY action`).all(userId);
   const byCategory = db.prepare(`SELECT i.category, COUNT(*) n FROM items i WHERE i.user_id = ? AND i.status = 'completed' GROUP BY i.category ORDER BY n DESC`).all(userId);
   const monthly = db.prepare(`SELECT substr(at,1,7) month, SUM(CASE WHEN delta>0 THEN delta ELSE 0 END) points, SUM(co2_kg) co2 FROM points_ledger WHERE user_id = ? GROUP BY month ORDER BY month DESC LIMIT 6`).all(userId).reverse();
@@ -93,13 +93,13 @@ export function partnerInsights(db, partnerId) {
 
 /** Ecosystem-wide KPIs for the municipality/operator console and the public landing page. */
 export function ecosystemStats(db) {
-  const t = db.prepare(`SELECT COALESCE(SUM(co2_kg),0) co2, COALESCE(SUM(kg_diverted),0) kg, COUNT(CASE WHEN action IS NOT NULL THEN 1 END) actions FROM points_ledger WHERE delta > 0`).get();
+  const t = db.prepare(`SELECT COALESCE(SUM(co2_kg),0) co2, COALESCE(SUM(kg_diverted),0) kg, COUNT(CASE WHEN action IS NOT NULL THEN 1 END) actions FROM points_ledger WHERE delta >= 0`).get();
   const users = n(db.prepare("SELECT COUNT(*) c FROM users WHERE role='citizen' AND deleted=0").get().c);
   const partners = n(db.prepare('SELECT COUNT(*) c FROM partners').get().c);
   const items = n(db.prepare('SELECT COUNT(*) c FROM items').get().c);
   const listings = n(db.prepare("SELECT COUNT(*) c FROM listings WHERE status='active'").get().c);
   const open = n(db.prepare("SELECT COUNT(*) c FROM requests WHERE status IN ('requested','accepted','scheduled','in_transit')").get().c);
-  const hierarchy = db.prepare(`SELECT action, COUNT(*) n, SUM(kg_diverted) kg FROM points_ledger WHERE action IS NOT NULL AND delta > 0 GROUP BY action`).all();
+  const hierarchy = db.prepare(`SELECT action, COUNT(*) n, SUM(kg_diverted) kg FROM points_ledger WHERE action IS NOT NULL AND delta >= 0 GROUP BY action`).all();
   const byCategory = db.prepare(`SELECT i.category, COUNT(*) n, SUM(i.est_weight_kg) kg FROM items i WHERE i.status='completed' GROUP BY i.category ORDER BY n DESC`).all();
   const byDistrict = db.prepare(`SELECT u.district, COUNT(*) n, SUM(l.co2_kg) co2 FROM points_ledger l JOIN users u ON u.id = l.user_id WHERE l.action IS NOT NULL GROUP BY u.district ORDER BY n DESC`).all();
   const reuseShare = hierarchy.length ? hierarchy.filter((h) => h.action !== 'recycle').reduce((a, h) => a + n(h.n), 0) / hierarchy.reduce((a, h) => a + n(h.n), 0) : 0;
@@ -130,6 +130,18 @@ export function alerts(db, partners) {
 
   const fast = db.prepare(`SELECT r.code, p.name FROM requests r JOIN partners p ON p.id = r.partner_id WHERE r.status='completed' AND r.completed_at >= datetime('now','-7 days') AND (julianday(r.completed_at)-julianday(r.created_at))*1440 < 2`).all();
   for (const f of fast) out.push({ id: `fast-${f.code}`, severity: 'medium', type: 'anomaly', title: 'Suspiciously fast completion', body: `${f.code} was completed by ${f.name} less than 2 minutes after it was created.`, entity: `request:${f.code}` });
+
+  // Collusion check: one partner verifying many hand-overs for the same citizen in a week.
+  const pair = db.prepare(`SELECT p.name pname, u.id uid, u.name uname, COUNT(*) c FROM requests r JOIN partners p ON p.id = r.partner_id JOIN users u ON u.id = r.user_id WHERE r.status='completed' AND r.verified_at IS NOT NULL AND r.completed_at >= datetime('now','-7 days') GROUP BY r.partner_id, r.user_id HAVING c >= 4`).all();
+  for (const x of pair) out.push({ id: `pair-${x.uid}-${x.pname}`, severity: 'high', type: 'anomaly', title: 'Repeated verifications for one citizen', body: `${x.pname} verified ${x.c} hand-overs for ${x.uname} this week. Check for collusion before points are redeemed.`, entity: `user:${x.uid}` });
+
+  // Weight outliers: recorded weight at or near the plausibility ceiling.
+  const heavy = db.prepare(`SELECT r.code, r.verified_kg, p.name FROM requests r JOIN partners p ON p.id = r.partner_id WHERE r.status='completed' AND r.verified_kg IS NOT NULL AND r.completed_at >= datetime('now','-7 days') AND r.verified_kg >= 20 ORDER BY r.verified_kg DESC LIMIT 5`).all();
+  for (const h of heavy) out.push({ id: `kg-${h.code}`, severity: 'low', type: 'quality', title: 'Unusually heavy drop-off', body: `${h.name} recorded ${h.verified_kg} kg on ${h.code}. Spot-check the weighbridge log.`, entity: `request:${h.code}` });
+
+  // Brute-force check: wrong hand-over codes typed at a partner.
+  const bad = db.prepare(`SELECT actor_id, COUNT(*) c FROM audit_log WHERE action = 'pass.bad_code' AND at >= datetime('now','-1 day') GROUP BY actor_id HAVING c >= 5`).all();
+  for (const b of bad) out.push({ id: `bad-${b.actor_id}`, severity: 'medium', type: 'anomaly', title: 'Many wrong hand-over codes', body: `${b.c} wrong codes were entered from one partner account in 24 hours.`, entity: `user:${b.actor_id}` });
 
   const ratio = db.prepare(`SELECT p.name, SUM(r.status='rejected') rej, COUNT(*) tot FROM requests r JOIN partners p ON p.id = r.partner_id WHERE r.created_at >= date('now','-30 days') GROUP BY p.id HAVING tot >= 5 AND rej * 1.0 / tot > 0.3`).all();
   for (const r of ratio) out.push({ id: `rej-${r.name}`, severity: 'medium', type: 'quality', title: 'High rejection rate', body: `${r.name} rejected ${r.rej} of ${r.tot} requests in 30 days. Check their accepted categories.`, entity: 'partner' });

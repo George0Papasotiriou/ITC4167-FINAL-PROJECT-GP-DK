@@ -3,9 +3,10 @@ import rateLimit from 'express-rate-limit';
 import { json, tx } from '../db.js';
 import { publicUser, requireAuth, requireRole } from '../auth.js';
 const citizenOnly = requireRole('citizen');
-import { ACTIONS, CATEGORIES, CONDITIONS, co2For, pointsFor } from '../lib/catalog.js';
+import crypto from 'node:crypto';
+import { ACTIONS, CATEGORIES, CONDITIONS, CONDITION_CHECK, RECYCLABLES, RULES, co2For, conditionFromCheck, handoverCode, isRecyclable, pointsFor } from '../lib/catalog.js';
 import { recommend } from '../lib/engine.js';
-import { identifyWithClaude, aiEnabled } from '../lib/ai.js';
+import { identifyItem, aiEnabled } from '../lib/ai.js';
 import { haversineKm, rankPartners } from '../lib/geo.js';
 import { userImpact } from '../lib/analytics.js';
 import { allPartners, audit, credit, newCode, notifyPartnerUsers, pointsBalance } from '../lib/services.js';
@@ -19,15 +20,26 @@ const aiLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 40, standardHeade
 const MAX_IMAGE = 700_000; // ~500 KB jpeg as base64
 
 function itemOut(i) {
-  return { ...i, repairable: !!i.repairable, hazardous: !!i.hazardous, ai_labels: json(i.ai_labels, []), recommendation: json(i.recommendation) };
+  return { ...i, condition_check: json(i.condition_check), repairable: !!i.repairable, hazardous: !!i.hazardous, ai_labels: json(i.ai_labels, []), recommendation: json(i.recommendation) };
 }
 
 function validateItem(body, partial = false) {
   const out = {};
   const err = (m) => { throw Object.assign(new Error(m), { status: 400 }); };
   if (!partial || body.title != null) { const t = String(body.title || '').trim(); if (t.length < 2) err('Give the item a short name'); out.title = t.slice(0, 80); }
-  if (!partial || body.category != null) { if (!CATEGORIES[body.category]) err('Pick a valid category'); out.category = body.category; }
-  if (!partial || body.condition != null) { if (!CONDITIONS[body.condition]) err('Pick a valid condition'); out.condition = body.condition; }
+  if (!partial || body.category != null) {
+    if (!CATEGORIES[body.category]) err('Pick a valid category');
+    // Everyday recyclables never go through the photo flow: they get a drop-off pass instead.
+    if (isRecyclable(body.category)) throw Object.assign(new Error('Bottles, cans, glass, cardboard and batteries need no photo. Get a recycling drop-off pass instead.'), { status: 400, recyclable: true });
+    out.category = body.category;
+  }
+  // Condition always comes from the user, never from the AI: either the three-question check or an explicit choice.
+  if (body.condition_check != null) {
+    const derived = conditionFromCheck(body.condition_check);
+    if (!derived) err('Answer the three condition questions');
+    out.condition = derived;
+    out.condition_check = JSON.stringify(Object.fromEntries(Object.keys(CONDITION_CHECK).map((k) => [k, body.condition_check[k]])));
+  } else if (!partial || body.condition != null) { if (!CONDITIONS[body.condition]) err('Pick a valid condition'); out.condition = body.condition; }
   if (body.material != null) out.material = String(body.material).slice(0, 60);
   if (body.notes != null) out.notes = String(body.notes).slice(0, 300);
   if (body.est_weight_kg != null) out.est_weight_kg = Math.max(0.01, Math.min(500, Number(body.est_weight_kg) || 0.5));
@@ -50,8 +62,8 @@ export default function citizenRoutes(db) {
   r.post('/ai/identify', citizenOnly, aiLimiter, async (req, res, next) => {
     if (!aiEnabled()) return res.status(501).json({ error: 'Server AI not configured', fallback: 'client' });
     try {
-      const result = await identifyWithClaude(req.body?.image);
-      audit(db, req, 'ai.identify', 'item', null, { category: result.category, confidence: result.confidence });
+      const result = await identifyItem(req.body?.image);
+      audit(db, req, 'ai.identify', 'item', null, { category: result.category, confidence: result.confidence, source: result.source });
       res.json(result);
     } catch (e) {
       console.error('[ai]', e.message);
@@ -65,9 +77,9 @@ export default function citizenRoutes(db) {
     const v = validateItem(req.body);
     const image = typeof req.body.image === 'string' && req.body.image.startsWith('data:image/') && req.body.image.length < MAX_IMAGE ? req.body.image : null;
     const rec = recommend({ ...v, repairable: !!v.repairable, hazardous: !!v.hazardous }, { partners: allPartners(db), origin: req.user });
-    const src = ['claude', 'mobilenet', 'manual'].includes(req.body.ai_source) ? req.body.ai_source : 'manual';
-    const info = db.prepare(`INSERT INTO items (user_id, title, category, material, condition, notes, est_weight_kg, est_value_eur, repairable, hazardous, ai_source, ai_confidence, ai_labels, image, recommendation, photo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(req.user.id, v.title, v.category, v.material ?? null, v.condition, v.notes ?? null, v.est_weight_kg, v.est_value_eur, v.repairable, v.hazardous, src, Number(req.body.ai_confidence) || null, JSON.stringify((req.body.ai_labels || []).slice(0, 8)), image, JSON.stringify(rec), image ? null : photoFor(v.title, v.category, req.user.id));
+    const src = ['gemini', 'claude', 'mobilenet', 'manual'].includes(req.body.ai_source) ? req.body.ai_source : 'manual';
+    const info = db.prepare(`INSERT INTO items (user_id, title, category, material, condition, condition_check, notes, est_weight_kg, est_value_eur, repairable, hazardous, ai_source, ai_confidence, ai_labels, image, recommendation, photo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(req.user.id, v.title, v.category, v.material ?? null, v.condition, v.condition_check ?? null, v.notes ?? null, v.est_weight_kg, v.est_value_eur, v.repairable, v.hazardous, src, Number(req.body.ai_confidence) || null, JSON.stringify((req.body.ai_labels || []).slice(0, 8)), image, JSON.stringify(rec), image ? null : photoFor(v.title, v.category, req.user.id));
     audit(db, req, 'item.create', 'item', info.lastInsertRowid, { category: v.category, source: src });
     publish('admin', 'item', {});
     res.status(201).json(itemOut(db.prepare('SELECT * FROM items WHERE id = ?').get(info.lastInsertRowid)));
@@ -79,8 +91,8 @@ export default function citizenRoutes(db) {
     if (item.status !== 'draft') return res.status(409).json({ error: 'This item is already in progress' });
     const v = { ...item, ...validateItem(req.body, true) };
     const rec = recommend({ ...v, repairable: !!v.repairable, hazardous: !!v.hazardous }, { partners: allPartners(db), origin: req.user });
-    db.prepare('UPDATE items SET title=?, category=?, condition=?, material=?, notes=?, est_weight_kg=?, est_value_eur=?, repairable=?, hazardous=?, recommendation=? WHERE id=?')
-      .run(v.title, v.category, v.condition, v.material, v.notes, v.est_weight_kg, v.est_value_eur, v.repairable, v.hazardous, JSON.stringify(rec), item.id);
+    db.prepare('UPDATE items SET title=?, category=?, condition=?, condition_check=?, material=?, notes=?, est_weight_kg=?, est_value_eur=?, repairable=?, hazardous=?, recommendation=? WHERE id=?')
+      .run(v.title, v.category, v.condition, v.condition_check ?? null, v.material, v.notes, v.est_weight_kg, v.est_value_eur, v.repairable, v.hazardous, JSON.stringify(rec), item.id);
     res.json(itemOut(db.prepare('SELECT * FROM items WHERE id = ?').get(item.id)));
   });
 
@@ -120,11 +132,13 @@ export default function citizenRoutes(db) {
     }
 
     const code = newCode('RH');
+    // Points shown here are only an estimate: nothing is credited until the partner verifies the hand-over.
     const points = pointsFor(item.category, action, item.est_weight_kg);
     const co2 = co2For(item.category, action, item.est_weight_kg);
+    const expires = mode === 'dropoff' ? new Date(Date.now() + RULES.passValidDays * 864e5).toISOString().slice(0, 19).replace('T', ' ') : null;
     const id = tx(db, () => {
-      const info = db.prepare('INSERT INTO requests (code, item_id, user_id, partner_id, courier_id, action, mode, slot, points_awarded, co2_kg) VALUES (?,?,?,?,?,?,?,?,?,?)')
-        .run(code, item.id, req.user.id, partner.id, courier?.id ?? null, action, mode, slot ? String(slot).slice(0, 40) : null, points, co2);
+      const info = db.prepare('INSERT INTO requests (code, item_id, user_id, partner_id, courier_id, action, mode, slot, points_awarded, co2_kg, handover_code, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(code, item.id, req.user.id, partner.id, courier?.id ?? null, action, mode, slot ? String(slot).slice(0, 40) : null, points, co2, handoverCode(crypto.randomBytes), expires);
       db.prepare("UPDATE items SET status = 'in_progress', chosen_action = ? WHERE id = ?").run(action, item.id);
       db.prepare('INSERT INTO request_events (request_id, status, note, actor) VALUES (?,?,?,?)').run(info.lastInsertRowid, 'requested', mode === 'pickup' ? `Pickup requested${courier ? ` via ${courier.name}` : ''}` : 'Drop-off requested', req.user.name);
       return Number(info.lastInsertRowid);
@@ -139,16 +153,52 @@ export default function citizenRoutes(db) {
     publish(`partner:${partner.id}`, 'request', payload);
     publish('admin', 'request', payload);
     publish('public', 'stats', {});
-    res.status(201).json(getRequest(db, id));
+    res.status(201).json(getRequest(db, id, { withCode: true }));
+  });
+
+  /* ---------- Recycling drop-off pass (everyday recyclables: no photo, no AI) ---------- */
+  r.get('/recycle/centres', citizenOnly, (req, res) => {
+    const mats = String(req.query.materials || '').split(',').filter(isRecyclable);
+    const centres = allPartners(db).filter((p) => p.type === 'recycling_center' && mats.every((m) => p.accepts.includes(m)));
+    res.json(rankPartners(centres, req.user).slice(0, 5).map(({ id, name, district, lat, lng, distance_km, hours, accepts, far }) => ({ id, name, district, lat, lng, distance_km, hours, accepts, far: !!far })));
+  });
+
+  r.post('/recycle/pass', citizenOnly, (req, res) => {
+    const materials = [...new Set((Array.isArray(req.body?.materials) ? req.body.materials : []).filter(isRecyclable))];
+    if (!materials.length) return res.status(400).json({ error: 'Pick at least one material' });
+    const partner = allPartners(db).find((p) => p.id === Number(req.body?.partner_id));
+    if (!partner || partner.type !== 'recycling_center') return res.status(400).json({ error: 'Choose a recycling centre' });
+    const missing = materials.filter((m) => !partner.accepts.includes(m));
+    if (missing.length) return res.status(400).json({ error: `${partner.name} does not take ${missing.map((m) => CATEGORIES[m].label.toLowerCase()).join(', ')}` });
+    // One open pass per citizen per centre: stops people stockpiling codes.
+    const dup = db.prepare(`SELECT id FROM requests WHERE user_id = ? AND partner_id = ? AND materials IS NOT NULL AND status IN (${OPEN.map(() => '?').join(',')})`).get(req.user.id, partner.id, ...OPEN);
+    if (dup) return res.status(409).json({ error: 'You already have an open pass for this centre', request_id: dup.id });
+    const title = `Recycling: ${materials.map((m) => CATEGORIES[m].label).join(', ')}`.slice(0, 80);
+    const code = newCode('RH');
+    const expires = new Date(Date.now() + RULES.passValidDays * 864e5).toISOString().slice(0, 19).replace('T', ' ');
+    const id = tx(db, () => {
+      const item = db.prepare("INSERT INTO items (user_id, title, category, condition, est_weight_kg, est_value_eur, repairable, hazardous, ai_source, status, chosen_action) VALUES (?,?,?,?,?,0,0,?,'manual','in_progress','recycle')")
+        .run(req.user.id, title, materials[0], 'scrap', 0, materials.includes('batteries') ? 1 : 0);
+      const info = db.prepare("INSERT INTO requests (code, item_id, user_id, partner_id, action, mode, points_awarded, co2_kg, handover_code, materials, expires_at) VALUES (?,?,?,?,'recycle','dropoff',0,0,?,?,?)")
+        .run(code, item.lastInsertRowid, req.user.id, partner.id, handoverCode(crypto.randomBytes), JSON.stringify(materials), expires);
+      db.prepare('INSERT INTO request_events (request_id, status, note, actor) VALUES (?,?,?,?)').run(info.lastInsertRowid, 'requested', 'Recycling drop-off pass issued. Points follow the weight the centre records.', req.user.name);
+      return Number(info.lastInsertRowid);
+    });
+    notifyPartnerUsers(db, partner.id, { kind: 'request', title: 'New recycling drop-off pass', body: `${materials.map((m) => CATEGORIES[m].label).join(', ')} from ${req.user.district || 'Athens'}`, link: '/partner' });
+    audit(db, req, 'recycle.pass', 'request', id, { partner: partner.id, materials });
+    publish(`partner:${partner.id}`, 'request', { id, code, status: 'requested' });
+    publish('admin', 'request', { id, code, status: 'requested' });
+    res.status(201).json(getRequest(db, id, { withCode: true }));
   });
 
   r.get('/requests', requireAuth, (req, res) => {
     const rows = db.prepare(`SELECT r.*, i.title item_title, i.category, i.image, i.photo, p.name partner_name, p.type partner_type FROM requests r JOIN items i ON i.id = r.item_id JOIN partners p ON p.id = r.partner_id WHERE r.user_id = ? ORDER BY r.id DESC LIMIT 100`).all(req.user.id);
-    res.json(rows);
+    res.json(rows.map(({ handover_code, ...r }) => ({ ...r, materials: json(r.materials) })));
   });
 
   r.get('/requests/:id', requireAuth, (req, res) => {
-    const row = getRequest(db, req.params.id);
+    const own = db.prepare('SELECT user_id FROM requests WHERE id = ?').get(req.params.id);
+    const row = getRequest(db, req.params.id, { withCode: own?.user_id === req.user.id });
     if (!row || (row.user_id !== req.user.id && req.user.role === 'citizen')) return res.status(404).json({ error: 'Request not found' });
     if (req.user.role === 'partner' && row.partner_id !== req.user.partner_id) return res.status(404).json({ error: 'Request not found' });
     res.json({ ...row, events: requestEvents(db, row.id) });
@@ -222,6 +272,7 @@ export default function citizenRoutes(db) {
     const { name, district, place, lat, lng, consents } = req.body || {};
     if (place || (lat != null && lng != null)) {
       const loc = resolveLocation({ place, lat, lng });
+      if (!loc.pilot) return res.status(400).json({ error: 'During the pilot, your area must be inside the Municipality of Athens' });
       db.prepare('UPDATE users SET district = ?, city = ?, lat = ?, lng = ? WHERE id = ?').run(loc.district, loc.city, loc.lat, loc.lng, req.user.id);
     }
     if (name != null && String(name).trim().length >= 2) db.prepare('UPDATE users SET name = ? WHERE id = ?').run(String(name).trim().slice(0, 60), req.user.id);

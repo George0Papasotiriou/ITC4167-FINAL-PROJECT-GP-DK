@@ -3,15 +3,18 @@ import { tx } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 import { haversineKm } from '../lib/geo.js';
 const citizenOnly = requireRole('citizen');
-import { CATEGORIES, co2For, pointsFor } from '../lib/catalog.js';
-import { audit, credit, newCode, notify } from '../lib/services.js';
+import crypto from 'node:crypto';
+import { CATEGORIES, RULES, co2For, handoverCode, pointsFor } from '../lib/catalog.js';
+import { audit, awardVerified, newCode, notify } from '../lib/services.js';
 import { publish } from '../lib/events.js';
 
 const SELECT = `SELECT l.*, i.title, i.category, i.condition, i.material, i.image, i.photo, i.est_weight_kg, i.notes, u.name seller_name, u.district, u.avatar_hue seller_hue, u.lat seller_lat, u.lng seller_lng
   FROM listings l JOIN items i ON i.id = l.item_id JOIN users u ON u.id = l.seller_id`;
 
-const shape = ({ seller_lat, seller_lng, ...l }, me, origin) => ({
+// The hand-over code is shown to the buyer only; the seller must get it from the buyer in person.
+const shape = ({ seller_lat, seller_lng, handover_code, ...l }, me, origin) => ({
   ...l,
+  handover_code: l.buyer_id === me && l.status === 'reserved' ? handover_code : undefined,
   distance_km: origin?.lat != null && seller_lat != null ? Math.round(haversineKm(origin, { lat: seller_lat, lng: seller_lng }) * 10) / 10 : null,
   bought: l.buyer_id === me,
   seller_name: l.seller_id === me ? 'You' : l.seller_name.split(' ')[0],
@@ -68,31 +71,39 @@ export default function marketRoutes(db) {
     if (l.seller_id === req.user.id) return res.status(400).json({ error: 'You cannot reserve your own listing' });
     if (l.status !== 'active') return res.status(409).json({ error: 'Someone just reserved this. Try another item.' });
     const paymentRef = l.price_eur > 0 ? `PAY-DEMO-${newCode('TX').slice(3)}` : null;
-    db.prepare("UPDATE listings SET status='reserved', buyer_id=?, payment_ref=?, updated_at=datetime('now') WHERE id=? AND status='active'").run(req.user.id, paymentRef, l.id);
-    notify(db, l.seller_id, { kind: 'request', title: `${l.title} was reserved`, body: `${req.user.name.split(' ')[0]} ${l.price_eur > 0 ? `paid €${l.price_eur} (held in escrow)` : 'wants it'}. Confirm the hand-over when done.`, link: '/marketplace?mine=1' });
+    const code = handoverCode(crypto.randomBytes);
+    db.prepare("UPDATE listings SET status='reserved', buyer_id=?, payment_ref=?, handover_code=?, updated_at=datetime('now') WHERE id=? AND status='active'").run(req.user.id, paymentRef, code, l.id);
+    notify(db, l.seller_id, { kind: 'request', title: `${l.title} was reserved`, body: `${req.user.name.split(' ')[0]} ${l.price_eur > 0 ? `paid €${l.price_eur} (held in escrow)` : 'wants it'}. At the hand-over, ask them for their 6-character code to confirm it.`, link: '/marketplace?mine=1' });
     audit(db, req, 'listing.reserve', 'listing', l.id, { paymentRef });
     publish('public', 'listing', { id: l.id });
-    res.json({ ok: true, payment_ref: paymentRef, escrow: l.price_eur > 0 });
+    res.json({ ok: true, payment_ref: paymentRef, escrow: l.price_eur > 0, handover_code: code });
   });
 
-  // Seller confirms hand-over: escrow released, both parties rewarded.
+  // Seller confirms the hand-over with the buyer's code: escrow released, both parties rewarded.
+  // Anti-gaming: no code, no points; and the same buyer-seller pair earns points once per 30 days,
+  // so two accounts cannot farm points by "selling" items back and forth.
   r.post('/:id/complete', citizenOnly, (req, res) => {
     const l = db.prepare(`${SELECT} WHERE l.id = ?`).get(req.params.id);
     if (!l || l.seller_id !== req.user.id) return res.status(404).json({ error: 'Listing not found' });
     if (l.status !== 'reserved') return res.status(409).json({ error: 'Only reserved listings can be completed' });
+    if (l.handover_code && String(req.body?.code || '').trim().toUpperCase() !== l.handover_code) return res.status(422).json({ error: "Enter the buyer's 6-character hand-over code to confirm the sale" });
     const action = l.kind === 'sale' ? 'sell' : 'reuse';
-    const pts = pointsFor(l.category, action, l.est_weight_kg);
     const co2 = co2For(l.category, action, l.est_weight_kg);
+    const repeat = db.prepare(`SELECT 1 FROM listings WHERE status='completed' AND id != ? AND updated_at >= datetime('now', ?) AND ((seller_id = ? AND buyer_id = ?) OR (seller_id = ? AND buyer_id = ?))`)
+      .get(l.id, `-${RULES.marketplacePairDays} days`, l.seller_id, l.buyer_id, l.buyer_id, l.seller_id);
+    const pts = repeat ? 0 : pointsFor(l.category, action, l.est_weight_kg);
+    let seller, buyer;
     tx(db, () => {
       db.prepare("UPDATE listings SET status='completed', updated_at=datetime('now') WHERE id=?").run(l.id);
       db.prepare("UPDATE items SET status='completed' WHERE id=?").run(l.item_id);
-      credit(db, l.seller_id, pts, `${action === 'sell' ? 'Sold' : 'Gave away'}: ${l.title}`, { ref: `L-${l.id}`, co2, kg: l.est_weight_kg, action });
-      credit(db, l.buyer_id, 15, `Chose second-hand: ${l.title}`, { ref: `L-${l.id}` });
+      const note = repeat ? ' (repeat trade with the same person: no points)' : '';
+      seller = awardVerified(db, l.seller_id, pts, `${action === 'sell' ? 'Sold' : 'Gave away'}: ${l.title}${note}`, { ref: `L-${l.id}`, co2, kg: l.est_weight_kg, action });
+      buyer = awardVerified(db, l.buyer_id, repeat ? 0 : RULES.buyerPoints, `Chose second-hand: ${l.title}${note}`, { ref: `L-${l.id}`, action: null });
     });
-    notify(db, l.buyer_id, { kind: 'success', title: 'Hand-over confirmed', body: `Enjoy your ${l.title}! +15 points for choosing second-hand.`, link: '/impact' });
-    audit(db, req, 'listing.complete', 'listing', l.id);
+    notify(db, l.buyer_id, { kind: 'success', title: 'Hand-over confirmed', body: `Enjoy your ${l.title}!${buyer ? ` +${buyer} points for choosing second-hand.` : ''}`, link: '/impact' });
+    audit(db, req, 'listing.complete', 'listing', l.id, { verified: 'handover_code', repeat_pair: !!repeat });
     publish('public', 'stats', {});
-    res.json({ ok: true, points: pts, co2_kg: co2 });
+    res.json({ ok: true, points: seller, co2_kg: co2, repeat_pair: !!repeat });
   });
 
   r.post('/:id/withdraw', citizenOnly, (req, res) => {
@@ -113,7 +124,7 @@ export default function marketRoutes(db) {
     const l = db.prepare(`${SELECT} WHERE l.id = ?`).get(req.params.id);
     if (!l || l.buyer_id !== req.user.id) return res.status(404).json({ error: 'Reservation not found' });
     if (l.status !== 'reserved') return res.status(409).json({ error: 'Only an open reservation can be cancelled' });
-    db.prepare("UPDATE listings SET status='active', buyer_id=NULL, payment_ref=NULL, updated_at=datetime('now') WHERE id=?").run(l.id);
+    db.prepare("UPDATE listings SET status='active', buyer_id=NULL, payment_ref=NULL, handover_code=NULL, updated_at=datetime('now') WHERE id=?").run(l.id);
     notify(db, l.seller_id, { kind: 'warning', title: `Reservation cancelled: ${l.title}`, body: 'The buyer cancelled; your listing is live again. Any payment was refunded (demo).', link: '/marketplace?mine=1' });
     audit(db, req, 'listing.cancel_reservation', 'listing', l.id);
     publish('public', 'listing', { id: l.id });

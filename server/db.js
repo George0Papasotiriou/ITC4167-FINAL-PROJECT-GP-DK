@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS items (
   est_value_eur REAL NOT NULL DEFAULT 0,
   repairable INTEGER NOT NULL DEFAULT 0,
   hazardous INTEGER NOT NULL DEFAULT 0,
-  ai_source TEXT,                  -- claude | mobilenet | manual
+  ai_source TEXT,                  -- gemini | claude | mobilenet | manual
   ai_confidence REAL,
   ai_labels TEXT,
   image TEXT,                      -- downscaled data URL (EXIF stripped client-side)
@@ -169,6 +169,9 @@ CREATE INDEX IF NOT EXISTS idx_requests_partner ON requests(partner_id, status);
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON points_ledger(user_id);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, read);
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
+
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, place TEXT, city TEXT, at TEXT DEFAULT (datetime('now')));
 `;
 
 export function openDb(file) {
@@ -182,7 +185,10 @@ export function openDb(file) {
 /** Additive, idempotent migrations so an existing volume-backed DB upgrades in place. */
 const COLUMNS = {
   users: ['mfa_enabled INTEGER NOT NULL DEFAULT 0', 'mfa_secret TEXT', 'mfa_pending TEXT', 'mfa_last_step INTEGER NOT NULL DEFAULT -1', 'mfa_recovery TEXT', 'city TEXT'],
-  items: ['photo TEXT'],
+  items: ['photo TEXT', 'condition_check TEXT'],
+  // verified rewards: single-use hand-over code (shown as a QR), what the partner confirmed and how
+  requests: ['handover_code TEXT', 'verified_at TEXT', 'verified_by TEXT', 'verified_kg REAL', 'verify_method TEXT', 'materials TEXT', 'expires_at TEXT'],
+  listings: ['handover_code TEXT'],
   partners: ['photo TEXT', 'city TEXT', 'region TEXT'],
 };
 function migrate(db) {

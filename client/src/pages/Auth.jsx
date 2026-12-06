@@ -159,14 +159,15 @@ export default function Auth({ mode }) {
                   </div>
                   {isReg && (<>
                     <div className="field">
-                      <label htmlFor="pl">Where do you live?</label>
+                      <label htmlFor="pl">Where do you live? · Pilot: Municipality of Athens</label>
                       <div className="row" style={{ gap: 8 }}>
                         <select id="pl" className="select" value={f.place} onChange={(e) => setF((x) => ({ ...x, place: e.target.value, lat: null, lng: null }))}>
                           {regions.map(([r, ps]) => <optgroup key={r} label={r}>{ps.map((p) => <option key={p.name} value={p.name}>{p.label}</option>)}</optgroup>)}
                         </select>
                         <button type="button" className="icon-btn" style={{ width: 50, height: 50, flex: '0 0 50px', borderRadius: 12 }} onClick={locate} title="Use my approximate location" aria-label="Use my approximate location">{locating ? <span className="dot-live" /> : <LocateFixed size={18} />}</button>
                       </div>
-                      {f.lat != null && <span className="tiny faint">Approximate location set ({f.place}). Rounded to ~1 km; we never store exact GPS.</span>}
+                      {f.lat != null ? <span className="tiny faint">Approximate location set ({f.place}). Rounded to ~1 km; we never store exact GPS.</span>
+                        : <span className="tiny faint">Outside Athens? Sign up anyway and we'll add you to the waitlist for {meta?.pilot?.expansion?.length || 'other'} cities as the pilot expands.</span>}
                     </div>
                     <div className="stack" style={{ gap: 10 }}>
                       <span className="label">Consent · GDPR</span>

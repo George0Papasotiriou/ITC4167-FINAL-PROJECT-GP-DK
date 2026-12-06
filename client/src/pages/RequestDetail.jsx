@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Check, Clock, MapPin, Phone, Truck, X } from 'lucide-react';
+import { ArrowLeft, Check, Clock, MapPin, Phone, Scale, ShieldCheck, Truck, X } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useApp, useFetch, useLive } from '../lib/store.jsx';
 import { timeAgo } from '../lib/util.js';
-import { Button, Page, Photo, SkeletonPage, Status, ease, itemSrc } from '../components/ui.jsx';
+import { Button, Page, PassQR, Photo, SkeletonPage, Status, ease, itemSrc } from '../components/ui.jsx';
 
 const FLOW = { dropoff: ['requested', 'accepted', 'completed'], pickup: ['requested', 'accepted', 'scheduled', 'in_transit', 'completed'] };
 const COPY = { requested: 'Sent to the partner', accepted: 'Accepted', scheduled: 'Collection scheduled', in_transit: 'Courier on the way', completed: 'Second life confirmed', rejected: 'Declined by partner', cancelled: 'Cancelled' };
+const METHOD = { qr_dropoff: 'QR pass scanned at drop-off', qr_pickup: 'QR pass scanned by the courier', qr_weighed: 'QR pass scanned and weighed' };
 const STAMP = { donate: 'Donated', repair: 'Repaired', recycle: 'Recycled', sell: 'Sold', reuse: 'Reused' };
 
 export default function RequestDetail() {
@@ -28,6 +29,9 @@ export default function RequestDetail() {
     setBusy(true);
     try { await api.post(`/requests/${r.id}/cancel`); toast({ title: 'Request cancelled' }); reload(true); } catch (e) { toast({ kind: 'error', title: e.message }); } finally { setBusy(false); }
   };
+  const open = ['requested', 'accepted', 'scheduled', 'in_transit'].includes(r.status);
+  const showPass = open && r.handover_code && !(r.mode === 'pickup' && r.verified_at);
+  const expired = r.expires_at && new Date(r.expires_at.replace(' ', 'T') + 'Z') < new Date();
   const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${r.partner_lat},${r.partner_lng}`;
 
   return (
@@ -50,10 +54,10 @@ export default function RequestDetail() {
             <div className="row wr" style={{ gap: 6 }}><Status status={r.status} /><span className="tag">{r.action}</span><span className="tag">{r.mode === 'pickup' ? `Pickup · ${r.slot || 'tbc'}` : 'Drop-off'}</span></div>
             <div className="perf" style={{ margin: '14px -22px' }} />
             <div className="grid g2" style={{ gap: 10 }}>
-              <div className="stack s0"><span className="label">{r.status === 'completed' ? 'Points earned' : 'On completion'}</span><span className="num" style={{ fontSize: 46 }}>+{r.points_awarded}</span></div>
+              <div className="stack s0"><span className="label">{r.status === 'completed' ? 'Points earned' : 'Estimated'}</span><span className="num" style={{ fontSize: 46 }}>{r.status !== 'completed' && r.materials ? '—' : `+${r.points_awarded}`}</span></div>
               <div className="stack s0"><span className="label">CO₂e avoided</span><span className="num" style={{ fontSize: 46 }}>{r.co2_kg}<span className="serif" style={{ fontSize: 22 }}> kg</span></span></div>
             </div>
-            {r.status !== 'completed' && !bad && <p className="tiny faint">Points are credited only once the partner confirms the hand-over.</p>}
+            {r.status !== 'completed' && !bad && <p className="tiny faint">{r.materials ? 'Points follow the weight the centre records when it scans your pass.' : 'Points are credited only when the partner scans your pass.'}</p>}
             {bad && r.item_status === 'draft' && (
               <div className="stack" style={{ gap: 8, marginTop: 6 }}>
                 <p className="small muted">{r.status === 'rejected' ? 'This partner couldn’t take it. Your item is still waiting for its next life.' : 'You cancelled this request. The item is waiting for a new plan.'}</p>
@@ -64,6 +68,23 @@ export default function RequestDetail() {
         </motion.div>
 
         <div className="stack s3">
+          {showPass && (
+            <div className="card" style={{ padding: 22 }}>
+              <div className="row between wr" style={{ marginBottom: 14 }}><div><div className="label">{r.materials ? 'Recycling drop-off pass' : r.mode === 'pickup' ? 'Show this to the courier' : 'Your hand-over pass'}</div><div className="small muted" style={{ marginTop: 4 }}>{r.mode === 'pickup' ? 'The courier scans it at your door.' : `${r.partner_name} scans it at the counter.`}</div></div><ShieldCheck size={22} /></div>
+              {expired ? <p className="small" style={{ color: '#7A5410' }}>This pass has expired. Cancel it and create a new one.</p>
+                : <PassQR code={r.handover_code} size={180} caption={`Single use · only you can see this code${r.expires_at ? ` · valid until ${new Date(r.expires_at.replace(' ', 'T') + 'Z').toLocaleDateString()}` : ''}`} />}
+            </div>
+          )}
+          {r.verified_at && (
+            <div className="card" style={{ padding: 20 }}>
+              <div className="label row" style={{ gap: 6 }}><ShieldCheck size={14} /> Verified hand-over</div>
+              <div className="stack small" style={{ gap: 6, marginTop: 10 }}>
+                <span>{METHOD[r.verify_method] || 'Confirmed by the partner'}{r.verified_by ? ` · ${r.verified_by}` : ''}</span>
+                {r.verified_kg != null && <span className="row" style={{ gap: 6 }}><Scale size={14} /> {r.verified_kg} kg recorded</span>}
+                <span className="faint">{timeAgo(r.verified_at)}</span>
+              </div>
+            </div>
+          )}
           <div>
             <div className="section-title"><h2 className="h2">Journey</h2><span className="label row" style={{ gap: 6 }}><span className="dot-live" /> Live</span></div>
             <div className="journey">
