@@ -45,6 +45,8 @@ ai-notes/
 *.odt
 *.rtf
 *.md
+# ...except the project README
+!README.md
 
 docs/
 report/
