@@ -26,7 +26,7 @@
 
 ## 💡 The problem
 
-In 2023 Greece recycled or prepared for reuse **17.4%** of its municipal waste. The EU-27 average was **43.3%** (Eurostat 2025).
+In 2023 Greece recycled or prepared for reuse **17.4%** of its municipal waste. The EU-27 average was **43.3%** (Eurostat, 2025).
 
 The cause is fragmentation, not a lack of options. Reuse, repair, donation and recycling each run their own channel, so when you're holding a broken lamp or an outgrown coat, the bin is the easiest answer. Partners can't find the items they need, and the city can't see what is working.
 
